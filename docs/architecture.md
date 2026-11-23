@@ -1,140 +1,150 @@
-# Architecture and API notes
+# Architecture and data handling
 
-This document describes the active implementation in the repository:
-[`app.py`](../app.py). The system is a single-process Streamlit application;
-SQLite persistence and a separate categorizer module are not currently in the
-active upload-to-report path.
+The active application is a local-first Streamlit tool. Its entry point is
+[`app.py`](../app.py); reusable transaction and analytics logic lives under
+`src/expense_tracker/`. The UI delegates persistence to a small repository
+adapter and uses deterministic local calculations for every financial total.
 
-## End-to-end flow
+## Application flow
 
 ```mermaid
 flowchart TD
-    U[User selects CSV or Excel statement] --> S[Streamlit app.py]
-    S --> P[Parse file with pandas; cache parsed upload in session]
-    P --> M[User maps date, narration, and debit columns]
-    M --> F[Convert debit values; retain positive expenses]
-    F --> C[Clean unique narrations into merchant tokens]
-    C --> L{merchant_cache.json}
-    L -->|Cached category| R[Build categorized report]
-    L -->|Cache miss| K{Local keyword rule match?}
-    K -->|Match| W[Update local JSON cache]
-    K -->|No match| B[Batch unique tokens: up to 150]
-    B --> G[Gemini generate_content]
-    G --> J[Structured JSON merchant/category mappings]
-    J --> W
-    W --> R
-    R --> D[Category totals, transaction preview, CSV download]
-    R --> F[Linear-trend forecast for selected next 1–12 months]
-    R --> Q{Spending question}
-    Q -->|Recognized numeric report question| A[Answer from report aggregates locally]
-    Q -->|Open-ended question| X[Select relevant aggregates and recent chat]
-    X --> T[Gemini generate_content_stream]
-    T --> H[Stream answer into chat]
-    A --> H
-
-    ENV[Server .env / environment: GEMINI_API_KEY] -. key used by SDK .-> G
-    ENV -. key used by SDK .-> T
+    U[CSV or Excel statement] --> UI[Streamlit UI and explicit column mapping]
+    UI --> IMP[Statement importer]
+    IMP --> DOM[Validated transaction model and local classification rules]
+    DOM --> SVC[Import service and duplicate review]
+    SVC --> REPO[SQLite repository and schema migrations]
+    REPO --> DB[(Local SQLite database)]
+    DB --> ANA[Read-only local analytics]
+    ANA --> DASH[Filtered totals, review queue, CSV export and forecast]
+    ANA --> CHAT[Typed allowlisted query tools]
+    CHAT -->|Only if enabled| GEMINI[Gemini query interpretation]
+    GEMINI -->|Validated query and filters| CHAT
+    CHAT --> ANA
+    ANA -->|Selected aggregate only| GEMINI
+    GEMINI --> UI
+    UI -->|Explicit opt-in| CAT[Optional sanitized category suggestions]
+    CAT --> UI
 ```
 
-### Flow details
+### Dependency direction
 
-1. The browser uploads one CSV/XLS/XLSX file. Streamlit caches the parsed
-   DataFrame and reuses it during reruns in the same session.
-2. The user maps the statement's date, narration, and debit columns. The
-   current flow filters positive debits as expenses.
-3. Narrations are cleaned once per distinct narration. Merchant category lookup
-   checks `merchant_cache.json`, then local keyword rules.
-4. Only unique tokens not found in either local source go to Gemini, grouped in
-   batches of at most 150. Valid classifications update the local JSON cache.
-5. pandas builds category and monthly/merchant aggregates for the report and
-   chat context. The app displays up to 1,000 transactions and offers the full
-   categorized CSV as a download.
-6. Recognized report questions (such as overall spend, category totals,
-   highest/lowest month/category, or where to reduce spending) are answered
-   locally from the statement aggregates. Reduction suggestions identify the
-   highest-spend category and recommend reviewing optional costs. Other
-   questions send all available aggregates and up to four recent messages to
-   Gemini; tokens are streamed back to the UI.
-7. The dashboard can project monthly totals for a selected horizon of 1–12
-   months using a linear trend over the statement's monthly totals. Missing
-   months are treated as zero; the forecast is an estimate, not a guarantee.
+- The Streamlit UI calls import and chat services and reads through the
+  transaction repository interface.
+- Import services validate statement mappings and use domain classification
+  before writing through the repository.
+- Domain models and analytics do not import Streamlit or call Gemini.
+- The SQLite repository implements persistence. Gemini is an optional adapter
+  in `integrations/`.
+- The package uses the `src/` layout and `pyproject.toml` for packaging.
 
-## Gemini API integration
+## Import and accounting behavior
 
-The app uses the official `google-genai` Python SDK with model
-`gemini-3.8-flash` (the identifier currently configured in `app.py`). Calls
-are made server-side with the Gemini Developer API key. The app does not expose
-a separate public REST API of its own and does not manually construct Gemini
-HTTP requests.
+- CSV/XLS/XLSX is parsed in memory. Users explicitly map date, description,
+  currency, and either debit/credit amounts or one amount plus a direction
+  indicator. No uploaded source file is saved by the app.
+- All mapped source rows, including zero-value and unclear-direction rows, are
+  represented locally with the original source row JSON and row provenance.
+  An invalid date or amount stops the import rather than silently dropping the
+  file's rows.
+- Money is stored as integer minor units with an uppercase currency code.
+  Currency precision is based on the code; no conversion or currency inference
+  occurs.
+- Classification is deterministic and uses local narration keywords. Transaction
+  types remain distinct for review and audit; confirmed debit expenses, fees,
+  transfers, and adjustments are included together in dashboard spending totals.
+  Keyword categories can be suggested even when direction is unknown, but those
+  rows remain outside spending totals until reviewed.
+- Review assigns a category and direction; transaction type is inferred locally.
+  Search-based bulk review updates matching known-direction history, skips
+  unknown-direction matches, and can save the searched keyword for future imports.
+  Direction and category corrections are audited.
+- If an earlier project-local `expenses.db` exists, the UI offers a separate,
+  explicit migration form. The user supplies the currency; the old database is
+  opened read-only and left unchanged. Migrated classifications remain marked
+  for review.
+- Stable source IDs are idempotent within an account label. Re-imports of the
+  same file and mapping are skipped. Otherwise the duplicate fingerprint uses
+  local account label, date, amount, currency, and normalized description.
+  Duplicate candidates are retained for review; there is no fuzzy matcher or
+  automatic deletion.
+- A recurring-payment candidate requires at least three reviewed spending
+  records grouped by merchant and category, with amounts within 35% of the median and plausible, reasonably
+  consistent intervals. It is only a
+  heuristic; the app does not create future transactions.
 
-| Use | SDK call | Input | Output |
-|---|---|---|---|
-| Categorize unknown merchants | `client.models.generate_content` | Up to 150 cleaned, unique merchant tokens; allowed category list and Indian narration hints | JSON matching `BatchClassification`, with a `merchant_key` and `category` per result |
-| Open-ended spending chat | `client.models.generate_content_stream` | Question, all available aggregates, and at most four prior chat messages | Streamed text, capped at 256 output tokens |
+## SQLite and local storage
 
-Categorization config requests `application/json`, uses the Pydantic
-`BatchClassification` response schema, and sets temperature to `0.1`. Chat uses
-temperature `0.2`. Typical request/response shapes:
+`SQLiteTransactionRepository` creates and versions the database on first use,
+enables foreign keys and secure deletion, and uses parameterized SQL and
+transactions for writes. The initial schema includes:
 
-```json
-{
-  "merchant_tokens": ["LOCAL CAFE", "CITY PHARMACY"],
-  "allowed_categories": ["Food & Dining", "Medical & Health", "Other"]
-}
-```
+- `schema_version` for migrations.
+- `import_batches` for source profile, sanitized filename label, fingerprint,
+  import time, source row count, prepared transaction count, inserted count,
+  skipped stable IDs, and possible duplicate count.
+- `transactions` for dates, original and normalized descriptions, minor-unit
+  amount, direction, classification, source identity, duplicate fingerprint,
+  review state, and import provenance.
+- `categorization_rules` for user-confirmed narration keywords and direction.
+- `correction_events` for user category, direction, and review history.
 
-```json
-{
-  "results": [
-    {"merchant_key": "LOCAL CAFE", "category": "Food & Dining"},
-    {"merchant_key": "CITY PHARMACY", "category": "Medical & Health"}
-  ]
-}
-```
+The default path is `%LOCALAPPDATA%\\PersonalExpenseTracker\\expenses.sqlite3`
+on Windows. `EXPENSE_TRACKER_DATA_DIR` can point to another user-controlled
+local directory. Database files are not encrypted by the app. Permissions are
+restricted where supported; use OS-level full-disk encryption for at-rest
+protection. The UI offers filtered CSV export and a confirmed delete-all action.
 
-The snippets illustrate the logical payload; SDK request configuration also
-includes the response schema and prompt instructions. Numeric questions handled
-by the local report logic do not make a Gemini request.
+## Gemini and privacy
 
-### API key setup
+Gemini is optional, requires `GEMINI_API_KEY`, and is disabled by default. Local
+import, classification, review, filters, charts, forecasts, persistence, and
+exports continue to work if the key is absent or the network is unavailable.
+The app does not log prompts or responses or persist chat history.
 
-Set `GEMINI_API_KEY` in the server process environment or a local `.env` file.
-Use `.env.example` as a template. Never commit a real key. The key is read by
-the server-side Python app and is not included in report data or browser UI.
+### Category suggestions
 
-## Data handling and privacy
+The feature explains the disclosure and requires an explicit checkbox before
+sending sanitized merchant labels and the category allowlist. It sends no
+transaction rows, amount, date, account label, original statement, or balance.
+The response is validated against the category list and remains a suggestion;
+it never overwrites a local classification.
 
-- Original uploaded statements are parsed by the app; the app does not upload
-  the file as a whole to Gemini.
-- Categorization can send cleaned merchant tokens for cache misses. For UPI
-  narrations, the current cleaner may retain the payee and VPA in that token;
-  inspect or further redact data if that is not acceptable for your use case.
-- Chat sends total, monthly, category, monthly-category, and up to 100 cleaned
-  merchant aggregates, plus the user's question and a short conversation
-  history. It does not send individual transactions or original narrations as
-  chat context.
-- `merchant_cache.json` is local and can contain merchant strings and
-  categories. Treat it as potentially sensitive local data.
-- The current report and chat context live in Streamlit session state. The
-  active dashboard does not persist statement history to SQLite.
+### Natural-language chat
 
-## Current limitations
+Common questions about totals, highest/lowest months, and highest/lowest
+categories are calculated locally. Only an unsupported question is sent after
+the user explicitly enables Gemini fallback. Common email-like, payment-ID,
+phone, and long numeric identifiers are redacted. Gemini returns a structured
+intent selecting one of four read-only tools:
+`overall_spending`, `category_totals`, `monthly_totals`, or `top_categories`.
+The app validates the tool, date range, category, currency format, and result
+limit before calculating totals locally. Only the question and category
+allowlist are sent; the aggregate and final answer remain local.
+If the local history has multiple currencies and no currency was specified,
+the app asks for clarification rather than comparing unlike amounts.
+Gemini cannot provide SQL, Python, shell commands, or database mutations.
 
-- One uploaded statement is analyzed at a time; multi-month history requires
-  uploading a statement that includes those months.
-- Expense forecasts use a linear monthly trend, treat missing months as zero,
-  and do not account for seasonality or guarantee future spending.
-- Currency is not inferred or normalized. Totals remain in the statement's
-  currency.
-- The local question matcher covers common report questions and a basic
-  highest-spend-category reduction suggestion. Open-ended questions go to
-  Gemini with aggregate context; transaction-specific questions cannot be
-  answered reliably because individual records are not included.
-- Gemini latency and availability depend on the configured model and service.
-- The dashboard currently requires `GEMINI_API_KEY` before analysis even when
-  all merchants could be resolved by local rules/cache.
+No raw transaction rows or descriptions, full account identifiers, balances,
+database content, or uploaded files are sent in chat. Answers are summaries of
+recorded aggregates, not financial, tax, investment, or banking advice.
 
-## Local verification
+## Limitations
+
+- Bank-specific profiles are not yet provided. The user must choose year-first,
+  day-first, or month-first date order; other custom date formats are unsupported.
+- Classification rules are deliberately conservative and cover only common
+  merchant and movement patterns. Review unknown items.
+- Duplicate detection uses exact fingerprints and stable source IDs; fuzzy
+  similarity and date tolerance are not implemented.
+- Currencies remain separate. If more than one currency is present, comparisons
+  should specify the currency; no conversion is done.
+- Recurrence detection and forecasts are estimates, not guarantees.
+- SQLite is a local single-user store, not a multi-user web deployment. Before
+  serving multiple users, add authorization, tenant isolation, transport and
+  storage encryption, backups, retention controls, and a deployment threat model.
+
+## Verification
 
 ```powershell
 python -m unittest discover -s tests -p "test_*.py"

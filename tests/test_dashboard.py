@@ -1,167 +1,243 @@
+import os
+import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
 
-class DashboardCategoryTests(unittest.TestCase):
-    def test_missing_api_key_explains_configuration(self) -> None:
-        statement = b"Date,Narration,Debit\n2026-01-03,SWIGGY ORDER,250\n"
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
-            app = AppTest.from_file(app_path, default_timeout=20).run()
-            app.file_uploader[0].upload(
-                "statement.csv", statement, "text/csv"
-            ).run()
-            next(
-                button
-                for button in app.button
-                if button.label == "Analyze & Categorize Expenses"
-            ).click().run()
+class DashboardLocalFirstTests(unittest.TestCase):
+  def test_review_form_confirms_direction_and_saves_reusable_rule(self) -> None:
+    import pandas as pd
+
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from expense_tracker.domain.models import Direction, TransactionType
+    from expense_tracker.importers.statement_importer import ColumnMapping, prepare_import
+    from expense_tracker.repositories.sqlite_repository import SQLiteTransactionRepository
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    with tempfile.TemporaryDirectory() as data_dir:
+      with patch.dict(os.environ, {"GEMINI_API_KEY": "", "EXPENSE_TRACKER_DATA_DIR": data_dir}):
+        repository = SQLiteTransactionRepository(Path(data_dir) / "expenses.sqlite3")
+        mapping = ColumnMapping(
+            date_column="Date",
+            description_column="Narration",
+            currency="INR",
+            account_label="Main account",
+            date_format="year_first",
+            debit_column=None,
+            credit_column=None,
+            amount_column="Amount",
+            direction_column="Flow",
+            debit_indicator="DR",
+            credit_indicator="CR",
+            source_identity_column=None,
+        )
+        frame = pd.DataFrame(
+            [{"Date": "2026-01-03", "Narration": "INDIAN CLEARING CORP", "Amount": 100, "Flow": ""}]
+        )
+        prepared = prepare_import(frame, mapping, "statement.csv", b"review-direction")
+        repository.save_import(
+            prepared.batch_id,
+            prepared.batch_fingerprint,
+            prepared.source_profile,
+            prepared.filename_label,
+            prepared.source_row_count,
+            prepared.transactions,
+        )
+
+        app = AppTest.from_file(app_path, default_timeout=30).run()
+        self.assertFalse(
+            any(item.label == "Confirmed transaction type" for item in app.selectbox)
+        )
+        next(item for item in app.text_input if item.label == "Search review queue").set_value(
+            "INDIAN CLEARING CORP"
+        ).run()
+        next(item for item in app.selectbox if item.label == "Category for matches").select(
+            "Investments & SIP"
+        )
+        next(item for item in app.selectbox if item.label == "Confirm direction").select(
+            Direction.DEBIT.value.title()
+        )
+        next(
+            item for item in app.checkbox
+            if item.label == "Save keyword for future imports"
+        ).set_value(True)
+        next(item for item in app.button if item.label == "Apply category to matches").click().run()
 
         self.assertEqual(app.exception, [])
-        self.assertTrue(
-            any(
-                "Copy .env.example to .env" in error.value
-                for error in app.error
-            )
+        reviewed = SQLiteTransactionRepository(Path(data_dir) / "expenses.sqlite3").list_transactions()[0]
+        self.assertEqual(reviewed.direction, Direction.DEBIT)
+        self.assertEqual(reviewed.category, "Investments & SIP")
+        self.assertEqual(reviewed.transaction_type, TransactionType.TRANSFER)
+
+  def test_category_pivot_and_merchant_details_are_separate(self) -> None:
+    import pandas as pd
+
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from app import (
+        _category_summary_html,
+        _merchant_category_details,
+        _spending_pivot,
+    )
+    from expense_tracker.domain.models import Direction
+    from expense_tracker.importers.statement_importer import ColumnMapping, prepare_import
+
+    mapping = ColumnMapping(
+        date_column="Date",
+        description_column="Narration",
+        currency="INR",
+        account_label="Main account",
+        date_format="year_first",
+        debit_column="Debit",
+        credit_column="Credit",
+        source_identity_column=None,
+    )
+    prepared = prepare_import(
+        pd.DataFrame(
+            [
+                {"Date": "2026-01-03", "Narration": "SWIGGY ORDER", "Debit": 250, "Credit": None},
+                {"Date": "2026-01-04", "Narration": "DMART GROCERY", "Debit": 500, "Credit": None},
+            ]
+        ),
+        mapping,
+        "statement.csv",
+        b"pivot",
+    )
+    spending = [
+        row for row in prepared.transactions
+        if row.direction == Direction.DEBIT and row.transaction_type.value == "expense"
+    ]
+    pivot = _spending_pivot(spending, "INR")
+    self.assertEqual(
+        list(pivot.columns), ["Category", "Total", "Transactions"]
+    )
+    self.assertEqual(
+        pivot.set_index("Category").loc["Food & Dining", "Total"], 250.0
+    )
+    self.assertEqual(
+        pivot.set_index("Category").loc["Groceries", "Total"], 500.0
+    )
+    merchant_details = _merchant_category_details(
+        spending, "Food & Dining", "INR"
+    )
+    self.assertEqual(merchant_details.iloc[0]["Merchant"], "SWIGGY ORDER")
+    self.assertEqual(merchant_details.iloc[0]["Total"], 250.0)
+    all_categories_html = _category_summary_html(
+        {f"Category {index}": index * 100 for index in range(1, 8)},
+        "INR",
+    )
+    self.assertTrue(all(f"Category {index}" in all_categories_html for index in range(1, 8)))
+    self.assertNotIn("Other categories", all_categories_html)
+    self.assertEqual(all_categories_html.count("background-color:hsl("), 7)
+
+  def test_csv_export_escapes_spreadsheet_formula_prefixes(self) -> None:
+    import pandas as pd
+
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from app import _safe_csv_bytes
+
+    csv_text = _safe_csv_bytes(pd.DataFrame({"Narration": ["=1+1", "Normal shop"]})).decode("utf-8")
+    self.assertIn("'=1+1", csv_text)
+    self.assertIn("Normal shop", csv_text)
+
+  def test_chat_answers_supported_question_locally_without_api_key(self) -> None:
+    import pandas as pd
+
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from expense_tracker.importers.statement_importer import ColumnMapping, prepare_import
+    from expense_tracker.repositories.sqlite_repository import SQLiteTransactionRepository
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    with tempfile.TemporaryDirectory() as data_dir:
+      with patch.dict(
+          os.environ,
+          {"GEMINI_API_KEY": "", "EXPENSE_TRACKER_DATA_DIR": data_dir},
+      ):
+        repository = SQLiteTransactionRepository(Path(data_dir) / "expenses.sqlite3")
+        mapping = ColumnMapping(
+            date_column="Date",
+            description_column="Narration",
+            currency="INR",
+            account_label="Main account",
+            date_format="year_first",
+            debit_column="Debit",
+            credit_column="Credit",
+            source_identity_column=None,
         )
-
-    def test_dashboard_categorizes_local_merchant_rules(self) -> None:
-        statement = b"Date,Narration,Debit\n2026-01-03,SWIGGY ORDER,250\n"
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}):
-            app = AppTest.from_file(app_path, default_timeout=20).run()
-            app.file_uploader[0].upload(
-                "statement.csv", statement, "text/csv"
-            ).run()
-            next(
-                button
-                for button in app.button
-                if button.label == "Analyze & Categorize Expenses"
-            ).click().run()
-
-        self.assertEqual(app.exception, [])
-        self.assertIn("1 matched instantly via cache/rules", app.info[0].value)
-        self.assertEqual(
-            app.session_state["analyzed_output"]["Category"].tolist(),
-            ["Food & Dining"],
-        )
-
-    def test_spending_chat_uses_aggregates_without_sending_raw_transaction(self) -> None:
-        class FakeClient:
-            def __init__(self) -> None:
-                self.entered = False
-                self.closed = False
-                self.prompt = ""
-                self.exit_args = None
-                self.models = self
-
-            def __enter__(self):
-                self.entered = True
-                return self
-
-            def __exit__(self, _exc_type, _exc_value, _traceback) -> None:
-                self.exit_args = (_exc_type, _exc_value, _traceback)
-                self.closed = True
-
-            def generate_content_stream(self, **kwargs):
-                if not self.entered or self.closed:
-                    raise RuntimeError("request used a closed Gemini client")
-                self.prompt = kwargs["contents"]
-                yield SimpleNamespace(text="Your total spending was 250.")
-
-        statement = (
-            b"Date,Narration,Debit\n"
-            b"2026-01-03,UPI-SWIGGY-ORDER-MERCHANT@UPI-IFSC-123456789-ORDER,250\n"
-        )
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        client = FakeClient()
-
-        with (
-            patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-            patch("google.genai.Client", return_value=client),
-        ):
-            app = AppTest.from_file(app_path, default_timeout=20).run()
-            app.file_uploader[0].upload(
-                "statement.csv", statement, "text/csv"
-            ).run()
-            next(
-                button
-                for button in app.button
-                if button.label == "Analyze & Categorize Expenses"
-            ).click().run()
-            app.chat_input[0].set_value(
-                "What patterns stand out in my merchant spending?"
-            ).run()
-
-        self.assertEqual(app.exception, [])
-        self.assertTrue(client.closed)
-        self.assertEqual(client.exit_args, (None, None, None))
-        self.assertIn("total_expenses", client.prompt)
-        self.assertIn("monthly_totals", client.prompt)
-        self.assertIn("category_totals", client.prompt)
-        self.assertIn("monthly_category_totals", client.prompt)
-        self.assertIn("top_merchant_totals", client.prompt)
-        self.assertIn("SWIGGY", client.prompt)
-        self.assertNotIn("MERCHANT@UPI", client.prompt)
-        self.assertNotIn("123456789", client.prompt)
-        self.assertIn("Your total spending was 250.", [item.value for item in app.markdown])
-
-    def test_report_questions_are_answered_without_gemini(self) -> None:
-        statement = (
-            b"Date,Narration,Debit\n"
-            b"2026-01-03,SWIGGY ORDER,250\n"
-            b"2026-01-11,AMAZON MARKET,100\n"
-            b"2026-02-01,SWIGGY ORDER,200\n"
-            b"2026-02-10,ZOMATO FOOD,300\n"
-            b"2026-02-11,AMAZON MARKET,75\n"
-        )
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        questions_and_answers = [
-            ("How much did I spend overall?", "925.00"),
-            ("Which month did I spend the most?", "February 2026"),
-            ("Which month did I spend the least?", "January 2026"),
-            ("Show my category totals.", "Food & Dining: 750.00"),
-            ("How much did I spend on Shopping?", "175.00"),
-            ("Which category did I spend most on?", "Food & Dining"),
-            (
-                "What's your suggestion for reducing my expenses?",
-                "Food & Dining is your highest-spend category",
+        prepared = prepare_import(
+            pd.DataFrame(
+                [{"Date": "2026-01-03", "Narration": "AMAZON SHOPPING", "Debit": 700, "Credit": None}]
             ),
-        ]
+            mapping,
+            "statement.csv",
+            b"local-chat",
+        )
+        repository.save_import(
+            prepared.batch_id,
+            prepared.batch_fingerprint,
+            prepared.source_profile,
+            prepared.filename_label,
+            prepared.source_row_count,
+            prepared.transactions,
+        )
+        app = AppTest.from_file(app_path, default_timeout=30).run()
+        next(
+            item for item in app.text_input
+            if item.label == "Ask about your spending"
+        ).set_value("How much did I spend for shopping?")
+        next(item for item in app.button if item.label == "Ask").click().run()
 
-        with (
-            patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-            patch(
-                "google.genai.Client",
-                side_effect=AssertionError("Gemini should not be called"),
-            ) as gemini_client,
-        ):
-            app = AppTest.from_file(app_path, default_timeout=20).run()
-            app.file_uploader[0].upload(
-                "statement.csv", statement, "text/csv"
-            ).run()
-            next(
-                button
-                for button in app.button
-                if button.label == "Analyze & Categorize Expenses"
-            ).click().run()
-            for question, expected_answer in questions_and_answers:
-                app.chat_input[0].set_value(question).run()
-                self.assertEqual(app.exception, [])
-                answer = app.session_state["spending_chat_messages"][-1][
-                    "content"
-                ]
-                self.assertIn(expected_answer, answer)
-                if "suggestion" in question:
-                    self.assertIn("set a realistic spending limit", answer)
+    self.assertEqual(app.exception, [])
+    self.assertTrue(
+        any("700.00 INR" in item.value for item in app.markdown)
+    )
 
+  def test_app_starts_without_gemini_or_database_records(self) -> None:
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    with tempfile.TemporaryDirectory() as data_dir:
+      with (
+          patch.dict(os.environ, {"GEMINI_API_KEY": "", "EXPENSE_TRACKER_DATA_DIR": data_dir}),
+          patch("google.genai.Client", side_effect=AssertionError("Gemini must stay off by default")),
+      ):
+        app = AppTest.from_file(app_path, default_timeout=30).run()
+
+    self.assertEqual(app.exception, [])
+    self.assertTrue(any("Gemini is optional" in item.value for item in app.markdown))
+
+  def test_statement_is_imported_and_categorized_without_an_api_key(self) -> None:
+    statement = (
+        b"Date,Narration,Debit\n"
+        b"2026-01-03,SWIGGY ORDER,250\n"
+        b"2026-01-04,ATM WDL,100\n"
+        b"2026-01-05,UPI TO PERSON,50\n"
+    )
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    with tempfile.TemporaryDirectory() as data_dir:
+      with (
+          patch.dict(os.environ, {"GEMINI_API_KEY": "", "EXPENSE_TRACKER_DATA_DIR": data_dir}),
+          patch("google.genai.Client", side_effect=AssertionError("Gemini must not be required for import")),
+      ):
+        app = AppTest.from_file(app_path, default_timeout=30).run()
+        app.file_uploader[0].upload("statement.csv", statement, "text/csv").run()
+        next(item for item in app.selectbox if item.label == "Date format").select(
+            "Year first (YYYY-MM-DD)"
+        )
+        next(item for item in app.text_input if item.label == "Currency code (for example, INR)").set_value("INR")
+        next(button for button in app.button if button.label == "Import and categorize locally").click().run()
         self.assertEqual(app.exception, [])
-        gemini_client.assert_not_called()
+        transactions = app.session_state["transaction_repository"].list_transactions()
+        self.assertEqual(len(transactions), 3)
+        self.assertEqual(transactions[0].category, "Food & Dining")
+        self.assertEqual(transactions[0].amount_minor, 25000)
+        self.assertEqual(transactions[1].category, "Cash Withdrawal")
+        self.assertEqual(transactions[2].review_status.value, "needs_review")
 
 
 if __name__ == "__main__":
-    unittest.main()
+  unittest.main()

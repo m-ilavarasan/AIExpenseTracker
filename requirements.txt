@@ -1,6 +1,7 @@
 google-genai
 openpyxl
+xlrd>=2.0.1
 pandas
-pydantic
+pydantic>=2
 python-dotenv
 streamlit

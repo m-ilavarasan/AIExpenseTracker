@@ -55,7 +55,7 @@
 
   <rect class="box blue" x="315" y="320" width="350" height="116"/>
   <text class="head" x="337" y="352">5 · Report in Streamlit</text>
-  <text class="body" x="337" y="378">Category totals · transaction preview</text>
+  <text class="body" x="337" y="378">Category totals · merchant details</text>
   <text class="body" x="337" y="399">Complete categorized CSV download</text>
   <text class="tiny" x="337" y="420">Preview capped at 1,000 rows</text>
 
