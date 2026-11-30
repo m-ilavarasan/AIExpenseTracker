@@ -11,8 +11,6 @@ from dotenv import load_dotenv
 import pandas as pd
 import streamlit as st
 import httpx
-from google.genai.errors import APIError
-
 APP_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_ROOT / "src"))
 load_dotenv(override=False)
@@ -41,6 +39,7 @@ from expense_tracker.domain.models import (
 from expense_tracker.domain.money import minor_unit_exponent, to_major_units
 from expense_tracker.importers.statement_importer import ColumnMapping
 from expense_tracker.integrations.gemini import GeminiAdapter
+from expense_tracker.integrations.llm_provider import LLMProviderError
 from expense_tracker.repositories.sqlite_repository import SQLiteTransactionRepository
 from expense_tracker.services.imports import import_statement
 from expense_tracker.services.legacy_migration import migrate_legacy_database
@@ -435,33 +434,33 @@ def _show_legacy_migration(repository: SQLiteTransactionRepository) -> None:
   legacy_path = APP_ROOT / "expenses.db"
   if not legacy_path.is_file():
     return
-  with st.expander("Import local history from an earlier app version"):
-    st.warning(
-        "The older database remains untouched. If you choose to migrate it, "
-        "its transactions are copied locally and marked for review. No contents "
-        "are read until you submit this form."
-    )
-    with st.form("legacy_database_migration"):
-      currency = st.text_input("Currency used by the earlier database")
-      submitted = st.form_submit_button("Migrate old local expense history")
-    if submitted:
-      try:
-        count, outcome = migrate_legacy_database(repository, legacy_path, currency)
-      except (OSError, sqlite3.Error, ValueError) as error:
-        st.error(f"Legacy migration stopped: {error}")
-      else:
-        st.success(
-            (
-                f"Migrated {outcome.inserted_count} of {count} legacy transaction(s) locally. "
-                f"{outcome.duplicate_candidate_count} possible duplicate(s) need review."
-            )
-            if outcome.batch_created and outcome.inserted_count
-            else (
-                "The legacy database was processed but contained no new transaction IDs."
-                if outcome.batch_created
-                else "This legacy database was already imported."
-            )
-        )
+  st.subheader("Import local history from an earlier app version")
+  st.warning(
+      "The older database remains untouched. If you choose to migrate it, "
+      "its transactions are copied locally and marked for review. No contents "
+      "are read until you submit this form."
+  )
+  with st.form("legacy_database_migration"):
+    currency = st.text_input("Currency used by the earlier database")
+    submitted = st.form_submit_button("Migrate old local expense history")
+  if submitted:
+    try:
+      count, outcome = migrate_legacy_database(repository, legacy_path, currency)
+    except (OSError, sqlite3.Error, ValueError) as error:
+      st.error(f"Legacy migration stopped: {error}")
+    else:
+      st.success(
+          (
+              f"Migrated {outcome.inserted_count} of {count} legacy transaction(s) locally. "
+              f"{outcome.duplicate_candidate_count} possible duplicate(s) need review."
+          )
+          if outcome.batch_created and outcome.inserted_count
+          else (
+              "The legacy database was processed but contained no new transaction IDs."
+              if outcome.batch_created
+              else "This legacy database was already imported."
+          )
+      )
 
 
 def _show_review_queue(transactions) -> None:
@@ -617,7 +616,7 @@ def _show_ai_categorization(transactions, api_key: str) -> None:
       try:
         with st.spinner("Requesting category suggestions from Gemini..."):
           suggestions = GeminiAdapter(api_key).suggest_categories(labels[:100], CATEGORIES)
-      except (ValueError, APIError, httpx.HTTPError, TimeoutError) as error:
+      except (ValueError, LLMProviderError, httpx.HTTPError, TimeoutError) as error:
         st.error(
             f"Gemini suggestion request failed ({type(error).__name__}): {error}"
         )
@@ -632,7 +631,8 @@ def _show_chat(transactions, api_key: str) -> None:
   st.subheader("Spending chat")
   st.caption(
       "Total spending, category amounts, and highest/lowest months or categories "
-      "are answered locally. Gemini is optional for other questions."
+      "are answered locally. Gemini can interpret other spending questions, but "
+      "this chat does not provide general financial advice."
   )
   allow_gemini = st.checkbox(
       "Allow Gemini fallback for questions local reporting cannot answer",
@@ -659,7 +659,7 @@ def _show_chat(transactions, api_key: str) -> None:
             "Enable Gemini fallback to interpret it, or ask about total spending, "
             "spending for a category, or highest/lowest month or category."
         )
-    except (ValueError, APIError, httpx.HTTPError, TimeoutError) as error:
+    except (ValueError, LLMProviderError, httpx.HTTPError, TimeoutError) as error:
       st.error(f"Spending chat failed ({type(error).__name__}): {error}")
     else:
       history.append({"role": "assistant", "content": answer})
@@ -670,130 +670,95 @@ def _show_chat(transactions, api_key: str) -> None:
       st.write(message["content"])
 
 
-def main() -> None:
-  st.set_page_config(page_title="Personal Expense Tracker", layout="wide")
-  st.markdown(
-      """
-      <style>
-      .stApp { background: #f3f6fb; }
-      .block-container { max-width: 1400px; padding-top: 1.5rem; }
-      .dashboard-hero {
-        background: #182744; color: #fff; border-radius: 16px;
-        padding: 22px 30px; margin: 0 0 18px;
-        display: flex; justify-content: space-between; align-items: center;
-      }
-      .dashboard-hero h1 { color: #fff; font-size: 25px; margin: 0; }
-      .dashboard-hero p { color: #c5d2e8; font-size: 12px; margin: 6px 0 0; }
-      .dashboard-period { color: #d7e0f0; font-size: 13px; }
-      .summary-card, .report-card {
-        background: #fff; border: 1px solid #e1e7f0; border-radius: 14px;
-        padding: 20px 22px; min-height: 112px;
-      }
-      .summary-label { color: #738098; font-size: 12px; letter-spacing: .04em; }
-      .summary-value { color: #1e2d49; font-size: 23px; font-weight: 700; margin: 8px 0; }
-      .summary-note { color: #7b879a; font-size: 12px; }
-      .report-card h3 { color: #21314f; font-size: 17px; margin: 0 0 12px; }
-      .local-pill {
-        display: inline-block; background: #eaf8f1; color: #2a8054;
-        border-radius: 10px; padding: 5px 12px; font-size: 11px;
-        font-weight: 700; margin-bottom: 10px;
-      }
-      .insight-line { color: #465671; font-size: 13px; margin: 10px 0; }
-      .category-row {
-        display: grid; grid-template-columns: minmax(110px, 145px) 1fr 95px;
-        gap: 12px; align-items: center; margin: 17px 0;
-      }
-      .category-name, .category-amount { color: #465671; font-size: 13px; }
-      .category-amount { text-align: right; white-space: nowrap; }
-      .category-track { background: #edf1f7; border-radius: 5px; height: 14px; }
-      .category-bar { border-radius: 5px; height: 14px; }
-      @media (max-width: 700px) {
-        .dashboard-hero { display: block; }
-        .dashboard-period { display: block; margin-top: 10px; }
-        .category-row { grid-template-columns: 100px 1fr 78px; gap: 7px; }
-      }
-      </style>
-      """,
-      unsafe_allow_html=True,
-  )
-
+def _load_page_context():
   settings = get_settings()
-  repository = SQLiteTransactionRepository(settings.database_path)
-  st.session_state["transaction_repository"] = repository
+  repository = st.session_state.get("transaction_repository")
+  if repository is None:
+    repository = SQLiteTransactionRepository(settings.database_path)
+    st.session_state["transaction_repository"] = repository
   try:
     transactions = repository.list_transactions()
   except (OSError, RuntimeError, sqlite3.Error):
     st.error("The local expense database could not be opened. No data was changed.")
     st.stop()
+  return settings, repository, transactions, os.environ.get("GEMINI_API_KEY", "").strip()
 
-  api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-  if st.session_state.get("import_notice"):
-    st.success(st.session_state.pop("import_notice"))
-  if st.session_state.get("review_notice"):
-    st.success(st.session_state.pop("review_notice"))
-  if st.session_state.get("category_change_notice"):
-    st.success(st.session_state.pop("category_change_notice"))
 
-  with st.expander("Privacy and local storage"):
-    st.info(
-        "The app does not send statements to Gemini or enable telemetry/cloud "
-        "sync. Run it on your device for private use. SQLite is not encrypted by "
-        "this app; use operating-system disk encryption for device-level protection."
-    )
-  with st.expander("Import or update a statement", expanded=not bool(transactions)):
-    _show_legacy_migration(repository)
-    _show_import_form()
-  try:
-    transactions = repository.list_transactions()
-  except (OSError, RuntimeError, sqlite3.Error):
-    st.error("The local expense database could not be refreshed.")
-    st.stop()
+def _show_pending_notices() -> None:
+  for key in ("import_notice", "review_notice", "category_change_notice"):
+    notice = st.session_state.pop(key, None)
+    if notice:
+      st.success(notice)
 
+
+def _show_empty_page(title: str) -> None:
+  st.title(title)
+  st.info(
+      "No transactions have been imported yet. Import a CSV or Excel statement "
+      "to populate your local dashboard and reports."
+  )
+  st.page_link(
+      "app_pages/import_statement.py",
+      label="Import your first statement",
+      icon=":material/upload_file:",
+      width="stretch",
+  )
+
+
+def _filter_transactions(transactions, key_prefix: str):
   if not transactions:
-    st.markdown(
-        "Import CSV or Excel statements to build a local transaction history. "
-        "Gemini is optional; local categorization, summaries, export, and review "
-        "work without an API key or network connection."
+    return [], "INR"
+  currencies = sorted({row.currency for row in transactions})
+  controls = st.columns([1.2, 1.2, 0.8, 1.5])
+  with controls[0]:
+    start_date = st.date_input(
+        "From",
+        min(row.transaction_date for row in transactions),
+        key=f"{key_prefix}_start_date",
     )
-    with st.expander("Optional Gemini tools"):
-      _show_ai_categorization(transactions, api_key)
-      _show_chat(transactions, api_key)
+  with controls[1]:
+    end_date = st.date_input(
+        "Through",
+        max(row.transaction_date for row in transactions),
+        key=f"{key_prefix}_end_date",
+    )
+  with controls[2]:
+    currency = st.selectbox(
+        "Currency",
+        currencies,
+        key=f"{key_prefix}_currency",
+    )
+  relevant = [row for row in transactions if row.currency == currency]
+  categories = sorted({row.category or "Unknown / Review Required" for row in relevant})
+  with controls[3]:
+    selected_category = st.selectbox(
+        "Category",
+        ["All categories", *categories],
+        key=f"{key_prefix}_category",
+    )
+  if start_date > end_date:
+    st.warning("The start date must be on or before the end date.")
+    return [], currency
+  return [
+      row for row in relevant
+      if start_date <= row.transaction_date <= end_date
+      and (selected_category == "All categories" or row.category == selected_category)
+  ], currency
+
+
+def _render_dashboard(transactions) -> None:
+  if not transactions:
+    _show_empty_page("Personal expense tracker")
     return
 
-  currencies = sorted({row.currency for row in transactions})
-  filter_columns = st.columns([1.2, 1.2, 0.8, 1.5])
-  with filter_columns[0]:
-    start_date = st.date_input("From", min(row.transaction_date for row in transactions))
-  with filter_columns[1]:
-    end_date = st.date_input("Through", max(row.transaction_date for row in transactions))
-  with filter_columns[2]:
-    selected_currency = st.selectbox("Currency", currencies)
-  relevant = [row for row in transactions if row.currency == selected_currency]
-  categories = sorted({row.category or "Unknown / Review Required" for row in relevant})
-  with filter_columns[3]:
-    selected_category = st.selectbox("Category", ["All categories", *categories])
-  period_label = (
-      start_date.strftime("%B %Y")
-      if start_date.strftime("%Y-%m") == end_date.strftime("%Y-%m")
-      else f"{start_date.isoformat()} to {end_date.isoformat()}"
-  )
   st.markdown(
       '<div class="dashboard-hero">'
       '<div><h1>Personal Expense Tracker</h1>'
       '<p>PRIVATE, LOCAL-FIRST STATEMENT DASHBOARD</p></div>'
-      f'<div class="dashboard-period">{escape(period_label)}</div>'
       '</div>',
       unsafe_allow_html=True,
   )
-  if start_date > end_date:
-    st.warning("The start date must be on or before the end date.")
-    filtered = []
-  else:
-    filtered = [
-        row for row in relevant
-        if start_date <= row.transaction_date <= end_date
-        and (selected_category == "All categories" or row.category == selected_category)
-    ]
+  filtered, selected_currency = _filter_transactions(transactions, "dashboard")
 
   review_rows = [
       row for row in filtered
@@ -805,16 +770,8 @@ def main() -> None:
           ReviewStatus.NEEDS_REVIEW, ReviewStatus.DUPLICATE_CANDIDATE
       )
   ]
-  spending_rows = [
-      row for row in confirmed_rows
-      if is_spending_transaction(row)
-  ]
+  spending_rows = [row for row in confirmed_rows if is_spending_transaction(row)]
   expenses_minor = sum(row.amount_minor for row in spending_rows)
-  refunds_minor = sum(
-      row.amount_minor for row in confirmed_rows
-      if row.direction == Direction.CREDIT and row.transaction_type == TransactionType.REFUND
-  )
-  review_minor = sum(row.amount_minor for row in review_rows)
   exponent = minor_unit_exponent(selected_currency)
   category_totals: dict[str, int] = {}
   for row in spending_rows:
@@ -895,137 +852,361 @@ def main() -> None:
         mime="text/csv",
     )
 
-  with st.expander("More reports and analysis"):
-    st.subheader("Spending by category")
-    pivot = _spending_pivot(spending_rows, selected_currency)
-    if spending_rows:
-      st.caption("Select a category row, then open its merchant details.")
-      pivot_display = pivot.head(100)
-      pivot_event = st.dataframe(
-          pivot_display,
-          width="stretch",
-          hide_index=True,
-          on_select="rerun",
-          selection_mode="single-row",
-          key="spending_category_pivot",
-      )
-      selected_rows = pivot_event.selection.rows
-      if selected_rows and selected_rows[0] < len(pivot_display):
-        selected_category = pivot_display.iloc[selected_rows[0]]["Category"]
-        if st.button(
-            f"View merchants in {selected_category}",
-            key="view_category_merchants",
-        ):
-          _show_category_merchant_dialog(
-              selected_category,
-              spending_rows,
-              selected_currency,
-          )
-    else:
-      st.info("There is no reviewed spending to show in the pivot.")
 
-    st.subheader("Historical spending and next 12 months forecast")
-    monthly = [
-        {"month": row.transaction_date.strftime("%Y-%m"), "amount_minor": row.amount_minor}
-        for row in spending_rows
-    ]
-    if monthly:
-      monthly_frame = pd.DataFrame(monthly).groupby("month", as_index=False)["amount_minor"].sum()
-      monthly_frame["amount"] = monthly_frame["amount_minor"].map(
-          lambda amount: float(to_major_units(int(amount), selected_currency))
+def _render_reports(transactions) -> None:
+  if not transactions:
+    _show_empty_page("Reports and analysis")
+    return
+  st.title("Reports and analysis")
+  filtered, selected_currency = _filter_transactions(transactions, "reports")
+  spending_rows = [
+      row for row in filtered
+      if row.review_status not in (
+          ReviewStatus.NEEDS_REVIEW, ReviewStatus.DUPLICATE_CANDIDATE
       )
-      forecast_input = [
-          {"month": row["month"], "total": row["amount"]}
-          for row in monthly_frame.to_dict("records")
-      ]
-      forecast = forecast_monthly_spending(forecast_input, 12)
-      historical_series = monthly_frame.set_index("month")["amount"].rename(
-          "Actual spending"
-      )
-      forecast_series = forecast.set_index("Month")["Predicted Spend"].rename(
-          "Forecast spending"
-      )
-      chart_data = pd.concat([historical_series, forecast_series], axis=1).sort_index()
-      st.line_chart(chart_data)
-      st.caption("The forecast is a linear estimate, not a guarantee.")
-      st.dataframe(forecast, width="stretch", hide_index=True)
-    else:
-      st.info("No reviewed spending falls within the selected period.")
+      and is_spending_transaction(row)
+  ]
 
-    st.subheader("Recurring-payment candidates")
-    st.caption(
-        "Candidates use reviewed debit transactions grouped by merchant and "
-        "category. Suggestions are heuristic; no future transaction is created."
-    )
-    candidates = recurring_candidates(filtered)
-    recurring_display = [
-        {
-            "Merchant": item["merchant"],
-            "Category": item["category"],
-            "Expected cadence": _cadence_label(item["cadence_days"]),
-            "Last occurrence": item["last_occurrence"],
-            "Amount range": (
-                f"{to_major_units(item['amount_min_minor'], item['currency']):,.{minor_unit_exponent(item['currency'])}f}"
-                f"-{to_major_units(item['amount_max_minor'], item['currency']):,.{minor_unit_exponent(item['currency'])}f} "
-                f"{item['currency']}"
-            ),
-            "Occurrences": item["occurrences"],
-        }
-        for item in candidates
-    ]
-    st.dataframe(
-        pd.DataFrame(recurring_display) if recurring_display else pd.DataFrame(
-            columns=["Merchant", "Category", "Expected cadence", "Last occurrence", "Amount range", "Occurrences"]
-        ),
+  st.subheader("Spending by category")
+  pivot = _spending_pivot(spending_rows, selected_currency)
+  if spending_rows:
+    st.caption("Select a category row, then open its merchant details.")
+    pivot_display = pivot.head(100)
+    pivot_event = st.dataframe(
+        pivot_display,
         width="stretch",
         hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        key="spending_category_pivot",
     )
+    selected_rows = pivot_event.selection.rows
+    if selected_rows and selected_rows[0] < len(pivot_display):
+      selected_category = pivot_display.iloc[selected_rows[0]]["Category"]
+      if st.button(
+          f"View merchants in {selected_category}",
+          key="view_category_merchants",
+      ):
+        _show_category_merchant_dialog(
+            selected_category,
+            spending_rows,
+            selected_currency,
+        )
+  else:
+    st.info("There is no reviewed spending to show in the pivot.")
 
-  with st.expander(f"Review queue ({len(review_rows)})", expanded=bool(review_rows)):
-    _show_review_queue(filtered)
-
-  with st.expander("All transactions and exports"):
-    search = st.text_input("Search local descriptions or merchants")
-    display_rows = filtered
-    if search.strip():
-      query = search.casefold()
-      display_rows = [
-          row for row in display_rows
-          if query in row.description_raw.casefold() or query in (row.merchant or "").casefold()
-      ]
-    table = _transactions_frame(display_rows)
-    st.dataframe(table.head(MAX_DISPLAY_ROWS), width="stretch", hide_index=True)
-    if len(table) > MAX_DISPLAY_ROWS:
-      st.caption(f"Showing {MAX_DISPLAY_ROWS:,} rows; export includes all filtered rows.")
-    st.download_button(
-        "Export full local transaction history",
-        data=_safe_csv_bytes(_transactions_frame(transactions)),
-        file_name="expense-tracker-history.csv",
-        mime="text/csv",
+  st.subheader("Historical spending and next 12 months forecast")
+  monthly = [
+      {"month": row.transaction_date.strftime("%Y-%m"), "amount_minor": row.amount_minor}
+      for row in spending_rows
+  ]
+  if monthly:
+    monthly_frame = pd.DataFrame(monthly).groupby("month", as_index=False)["amount_minor"].sum()
+    monthly_frame["amount"] = monthly_frame["amount_minor"].map(
+        lambda amount: float(to_major_units(int(amount), selected_currency))
     )
-
-  with st.expander("Optional Gemini tools"):
-    _show_ai_categorization(filtered, api_key)
-    _show_chat(filtered, api_key)
-
-  with st.expander("Local data and delete controls"):
-    st.caption(f"Local database location: {settings.database_path}")
-    st.warning(
-        "Export any data you want to keep before deleting. This clears stored "
-        "transactions, corrections, import batches, and user-authored rules."
+    forecast_input = [
+        {"month": row["month"], "total": row["amount"]}
+        for row in monthly_frame.to_dict("records")
+    ]
+    forecast = forecast_monthly_spending(forecast_input, 12)
+    historical_series = monthly_frame.set_index("month")["amount"].rename(
+        "Actual spending"
     )
-    confirm_delete = st.checkbox(
-        "I understand this permanently deletes all locally stored transactions"
+    forecast_series = forecast.set_index("Month")["Predicted Spend"].rename(
+        "Forecast spending"
     )
-    if st.button("Delete all local data", disabled=not confirm_delete):
-      try:
-        repository.delete_all_data()
-      except sqlite3.Error:
-        st.error("Local data could not be deleted. No deletion was confirmed.")
-      else:
-        st.success("Local transaction data was deleted.")
-        st.rerun()
+    chart_data = pd.concat([historical_series, forecast_series], axis=1).sort_index()
+    st.line_chart(chart_data)
+    st.caption("The forecast is a linear estimate, not a guarantee.")
+    st.dataframe(forecast, width="stretch", hide_index=True)
+  else:
+    st.info("No reviewed spending falls within the selected period.")
 
+  st.subheader("Recurring-payment candidates")
+  st.caption(
+      "Candidates use reviewed debit transactions grouped by merchant and "
+      "category. Suggestions are heuristic; no future transaction is created."
+  )
+  candidates = recurring_candidates(filtered)
+  recurring_display = [
+      {
+          "Merchant": item["merchant"],
+          "Category": item["category"],
+          "Expected cadence": _cadence_label(item["cadence_days"]),
+          "Last occurrence": item["last_occurrence"],
+          "Amount range": (
+              f"{to_major_units(item['amount_min_minor'], item['currency']):,.{minor_unit_exponent(item['currency'])}f}"
+              f"-{to_major_units(item['amount_max_minor'], item['currency']):,.{minor_unit_exponent(item['currency'])}f} "
+              f"{item['currency']}"
+          ),
+          "Occurrences": item["occurrences"],
+      }
+      for item in candidates
+  ]
+  st.dataframe(
+      pd.DataFrame(recurring_display) if recurring_display else pd.DataFrame(
+          columns=["Merchant", "Category", "Expected cadence", "Last occurrence", "Amount range", "Occurrences"]
+      ),
+      width="stretch",
+      hide_index=True,
+  )
+
+
+def _render_import_page(repository: SQLiteTransactionRepository) -> None:
+  st.title("Import transactions")
+  st.caption(
+      "Statements are processed in memory and imported to your local database. "
+      "The original statement file is not retained."
+  )
+  _show_legacy_migration(repository)
+  _show_import_form()
+  _show_pending_notices()
+
+
+def _render_review_page(transactions) -> None:
+  if not transactions:
+    _show_empty_page("Review queue")
+    return
+  st.title("Review queue")
+  _show_review_queue(transactions)
+  _show_pending_notices()
+
+
+def _render_transactions_page(transactions) -> None:
+  if not transactions:
+    _show_empty_page("Transactions and exports")
+    return
+  st.title("Transactions and exports")
+  filtered, _ = _filter_transactions(transactions, "transactions")
+  search = st.text_input("Search local descriptions or merchants")
+  display_rows = filtered
+  if search.strip():
+    query = search.casefold()
+    display_rows = [
+        row for row in display_rows
+        if query in row.description_raw.casefold() or query in (row.merchant or "").casefold()
+    ]
+  table = _transactions_frame(display_rows)
+  st.dataframe(table.head(MAX_DISPLAY_ROWS), width="stretch", hide_index=True)
+  if len(table) > MAX_DISPLAY_ROWS:
+    st.caption(f"Showing {MAX_DISPLAY_ROWS:,} rows; export includes all filtered rows.")
+  st.download_button(
+      "Export filtered transactions (CSV)",
+      data=_safe_csv_bytes(table),
+      file_name="expense-transactions.csv",
+      mime="text/csv",
+  )
+  st.download_button(
+      "Export full local transaction history",
+      data=_safe_csv_bytes(_transactions_frame(transactions)),
+      file_name="expense-tracker-history.csv",
+      mime="text/csv",
+  )
+
+
+def _render_ai_tools_page(transactions, api_key: str) -> None:
+  st.title("Gemini tools")
+  if not transactions:
+    st.info("Import transactions before requesting category suggestions or spending insights.")
+  filtered, _ = _filter_transactions(transactions, "gemini")
+  _show_ai_categorization(filtered, api_key)
+  _show_chat(filtered, api_key)
+
+
+def _render_privacy_page() -> None:
+  st.title("Privacy and local storage")
+  st.info(
+      "The app does not send statements to Gemini or enable telemetry/cloud "
+      "sync. Run it on your device for private use. SQLite is not encrypted by "
+      "this app; use operating-system disk encryption for device-level protection."
+  )
+  st.markdown(
+      "Original source rows stay in your local SQLite database. Gemini features "
+      "are optional and require explicit opt-in; the statement file and raw "
+      "transaction rows are not sent."
+  )
+
+
+def _render_local_data_page(
+    settings, repository: SQLiteTransactionRepository
+) -> None:
+  st.title("Local data controls")
+  st.caption(f"Local database location: {settings.database_path}")
+  st.warning(
+      "Export any data you want to keep before deleting. This clears stored "
+      "transactions, corrections, import batches, and user-authored rules."
+  )
+  confirm_delete = st.checkbox(
+      "I understand this permanently deletes all locally stored transactions",
+      key="confirm_delete_local_data",
+  )
+  if st.button("Delete all local data", disabled=not confirm_delete):
+    try:
+      repository.delete_all_data()
+    except sqlite3.Error:
+      st.error("Local data could not be deleted. No deletion was confirmed.")
+    else:
+      st.success("Local transaction data was deleted.")
+      st.rerun()
+
+
+def main() -> None:
+  st.set_page_config(page_title="Personal Expense Tracker", layout="wide")
+  st.markdown(
+      """
+      <style>
+      .dashboard-hero {
+        background:
+          radial-gradient(ellipse at 82% 0%, rgba(111, 145, 247, .22), transparent 42%),
+          linear-gradient(120deg, #172641 0%, #111B2E 58%, #14223A 100%);
+        color: #F4F7FF;
+        border: 1px solid #293B5A;
+        border-radius: 20px;
+        padding: 26px 30px;
+        margin: 0 0 22px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, .22);
+      }
+      .dashboard-hero h1 {
+        color: #F4F7FF;
+        font-size: 27px;
+        font-weight: 700;
+        letter-spacing: -.035em;
+        margin: 0;
+      }
+      .dashboard-hero p {
+        color: #A8B8D2;
+        font-size: 12px;
+        letter-spacing: .12em;
+        margin: 7px 0 0;
+      }
+      .summary-card, .report-card {
+        background: linear-gradient(145deg, #17243A 0%, #121D30 100%);
+        border: 1px solid #263650;
+        border-radius: 18px;
+        padding: 21px 23px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, .14);
+      }
+      .summary-card {
+        min-height: 124px;
+        transition: border-color .18s ease, transform .18s ease;
+      }
+      .summary-card:hover, .report-card:hover { border-color: #3B5278; }
+      .summary-card:hover { transform: translateY(-2px); }
+      .summary-label {
+        color: #98A9C3;
+        font-size: 11px;
+        font-weight: 650;
+        letter-spacing: .12em;
+      }
+      .summary-value {
+        color: #F0F4FC;
+        font-size: 23px;
+        font-weight: 700;
+        letter-spacing: -.025em;
+        margin: 10px 0 7px;
+      }
+      .summary-note { color: #9BAAC0; font-size: 12px; line-height: 1.5; }
+      .report-card h3 {
+        color: #EAF0FB;
+        font-size: 17px;
+        font-weight: 650;
+        margin: 0 0 14px;
+      }
+      .local-pill {
+        display: inline-block;
+        background: rgba(69, 198, 167, .12);
+        color: #6FE0C1;
+        border: 1px solid rgba(69, 198, 167, .22);
+        border-radius: 999px;
+        padding: 5px 11px;
+        font-size: 10px;
+        letter-spacing: .1em;
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+      .insight-line { color: #B5C1D4; font-size: 13px; line-height: 1.55; margin: 11px 0; }
+      .category-row {
+        display: grid; grid-template-columns: minmax(110px, 145px) 1fr 95px;
+        gap: 12px; align-items: center; margin: 17px 0;
+      }
+      .category-name, .category-amount { color: #B5C1D4; font-size: 12px; }
+      .category-amount { text-align: right; white-space: nowrap; color: #E3EAF6; font-variant-numeric: tabular-nums; }
+      .category-track { background: #26344B; border-radius: 999px; height: 9px; overflow: hidden; }
+      .category-bar { border-radius: 999px; height: 9px; box-shadow: 0 0 12px rgba(124, 156, 255, .24); }
+      @media (max-width: 700px) {
+        .dashboard-hero { display: block; padding: 22px; }
+        .category-row { grid-template-columns: 92px 1fr 76px; gap: 8px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .summary-card { transition: none; }
+        .summary-card:hover { transform: none; }
+      }
+      </style>
+      """,
+      unsafe_allow_html=True,
+  )
+
+  settings = get_settings()
+  st.session_state["transaction_repository"] = SQLiteTransactionRepository(
+      settings.database_path
+  )
+
+  pages = [
+      st.Page(
+          "app_pages/dashboard.py",
+          title="Dashboard",
+          icon=":material/dashboard:",
+          help="Your spending overview and category summary. This is the default landing page.",
+      ),
+      st.Page(
+          "app_pages/import_statement.py",
+          title="Import",
+          icon=":material/upload_file:",
+          help="Import a statement or migrate local history from an earlier app version.",
+      ),
+      st.Page(
+          "app_pages/reports.py",
+          title="Reports",
+          icon=":material/bar_chart:",
+          help="Explore category totals, monthly trends, forecasts, and recurring-payment candidates.",
+      ),
+      st.Page(
+          "app_pages/review_queue.py",
+          title="Review queue",
+          icon=":material/rule:",
+          help="Review uncertain transactions, correct categories, and save local keyword rules.",
+      ),
+      st.Page(
+          "app_pages/transactions.py",
+          title="Transactions",
+          icon=":material/table_view:",
+          help="Search local transaction history and export filtered or complete CSV files.",
+      ),
+      st.Page(
+          "app_pages/gemini_tools.py",
+          title="Gemini tools",
+          icon=":material/auto_awesome:",
+          help="Request optional merchant category suggestions or ask questions about recorded spending.",
+      ),
+      st.Page(
+          "app_pages/privacy.py",
+          title="Privacy",
+          icon=":material/lock:",
+          help="Read how transaction data is stored locally and what optional Gemini tools receive.",
+      ),
+      st.Page(
+          "app_pages/local_data.py",
+          title="Local data",
+          icon=":material/storage:",
+          help="View the local database location and manage stored transaction data.",
+      ),
+  ]
+  page = st.navigation(pages, position="sidebar", expanded=True)
+  page.run()
 
 if __name__ == "__main__":
   main()

@@ -4,6 +4,8 @@ The active application is a local-first Streamlit tool. Its entry point is
 [`app.py`](../app.py); reusable transaction and analytics logic lives under
 `src/expense_tracker/`. The UI delegates persistence to a small repository
 adapter and uses deterministic local calculations for every financial total.
+The entry point registers separate pages in the left sidebar;
+the Dashboard is the default page and directs empty databases to Import.
 
 ## Application flow
 
@@ -101,6 +103,16 @@ Gemini is optional, requires `GEMINI_API_KEY`, and is disabled by default. Local
 import, classification, review, filters, charts, forecasts, persistence, and
 exports continue to work if the key is absent or the network is unavailable.
 The app does not log prompts or responses or persist chat history.
+
+The reusable `LLMProvider` selects the primary model and ordered fallbacks from
+`expense_tracker.integrations.llm_config`. It retries transient rate-limit,
+quota, and service errors with bounded exponential backoff, then advances to
+the next model. Model selections and failures are logged; prompts and generated
+responses are not. Update `FALLBACK_MODELS` in that configuration module to add
+or reorder fallbacks. The Streamlit categorization and chat flows use
+`GeminiAdapter`, which delegates API calls to this provider.
+`genie-4` is not a suitable fallback here because it does not support the
+text-generation endpoint used by the app.
 
 ### Category suggestions
 

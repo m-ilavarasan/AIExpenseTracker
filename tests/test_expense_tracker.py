@@ -566,6 +566,26 @@ class ExpenseTrackerTests(unittest.TestCase):
     self.assertIn("250.00 INR", answer)
     self.assertEqual(client.question, "Explain seasonal patterns in my spending.")
 
+  def test_gemini_delegates_retries_to_llm_provider(self) -> None:
+    from unittest.mock import patch
+
+    from expense_tracker.integrations.gemini import GeminiAdapter
+
+    with patch("expense_tracker.integrations.gemini.genai.Client") as client_factory:
+      client = client_factory.return_value.__enter__.return_value
+      client.models.generate_content.return_value.text = (
+          '{"tool":"overall_spending","limit":20}'
+      )
+
+      result = GeminiAdapter("test-key").interpret_question(
+          "Explain seasonal patterns in my spending.", CATEGORIES
+      )
+
+    retry_options = client_factory.call_args.kwargs["http_options"].retry_options
+    self.assertEqual(retry_options.attempts, 1)
+    self.assertIn(503, retry_options.http_status_codes)
+    self.assertEqual(result["tool"], "overall_spending")
+
   def test_chat_rejects_unallowlisted_tools_and_requests_currency_clarification(self) -> None:
     class InvalidGemini:
       def interpret_question(self, question, categories):

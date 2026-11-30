@@ -48,7 +48,7 @@ SQLite schema, import behavior, and Gemini privacy boundaries.
   correct the category for selected transactions with an audit record. Monthly
   trends, recurring-payment candidates, and a 12-month forecast are also available.
 - Optionally request Gemini category suggestions or use a natural-language
-  spending chat in a right-side panel. Suggestions and Gemini fallback require
+  spending chat on the Gemini tools page. Suggestions and Gemini fallback require
   explicit opt-in and an API key. Common chat questions are answered from local
   aggregates first; unsupported questions can use validated, read-only query
   tools—not arbitrary SQL or transaction access.
@@ -88,6 +88,16 @@ arithmetic and the answer stay local. Category suggestions send only sanitized
 merchant labels and the category allowlist. Neither feature sends the statement
 file, raw rows, aggregates, account labels, or balances.
 
+Gemini requests use `gemini-3.8-flash` first, then the models listed in
+[`llm_config.py`](src/expense_tracker/integrations/llm_config.py). Add or
+reorder fallback models in `FALLBACK_MODELS`. For quota, rate-limit, and
+temporary service failures, the provider retries each model with exponential
+backoff before advancing; model usage and failures are logged. The Streamlit
+workflows call the reusable `GeminiAdapter`, which delegates to `LLMProvider`
+for both category suggestions and chat intent interpretation. The fallback is
+`gemini-3.6-flash`; `genie-4` is a world-generation model and doesn't support
+the text `generateContent` requests this app sends.
+
 ## Local data and privacy
 
 By default, the database is stored at
@@ -106,10 +116,16 @@ encryption as a separate user-managed protection. The dashboard provides a
 filtered CSV export and a confirmed action to delete locally stored records.
 Do not commit statements, exports, backups, `.env`, or database files.
 
+The app opens on the Dashboard. Use the left sidebar menu to navigate to separate
+Import, Reports, Review queue, Transactions, Gemini tools, Privacy, and Local
+data pages. When the database is empty, the Dashboard links directly to the
+statement import page.
+
 ## Project layout
 
 ```text
 app.py                                Streamlit entry point and UI workflows
+app_pages/                            Separate pages linked from the left sidebar
 config/settings.py                   Local application-data paths
 src/expense_tracker/domain/          Transaction types, validation, classification
 src/expense_tracker/importers/       Statement parsing and column mapping
@@ -117,7 +133,7 @@ src/expense_tracker/services/        Import orchestration
 src/expense_tracker/chat/            Read-only chat query orchestration
 src/expense_tracker/repositories/    Repository interface and SQLite adapter
 src/expense_tracker/analytics/       Local aggregates and recurring suggestions
-src/expense_tracker/integrations/    Optional Gemini adapter
+src/expense_tracker/integrations/    Gemini adapter, model config, and LLM fallback provider
 expense_forecast.py                  Local trend estimate
 tests/                               Unit and Streamlit workflow tests
 requirements.txt                     Runtime dependencies

@@ -5,6 +5,7 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
+from expense_tracker.integrations.llm_provider import LLMProvider
 from expense_tracker.domain.classification import redact_identifiers
 
 
@@ -29,10 +30,35 @@ class ChatIntentResponse(BaseModel):
 
 
 class GeminiAdapter:
-  def __init__(self, api_key: str | None = None):
+  def __init__(
+      self, api_key: str | None = None, provider: LLMProvider | None = None
+  ):
     self.api_key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
     if not self.api_key:
       raise ValueError("Gemini is not configured. Set GEMINI_API_KEY to enable it.")
+    self.provider = provider or LLMProvider()
+
+  def _client(self) -> genai.Client:
+    return genai.Client(
+        api_key=self.api_key,
+        http_options=types.HttpOptions(
+            retry_options=types.HttpRetryOptions(
+                attempts=1,
+                http_status_codes=[408, 429, 500, 502, 503, 504],
+            )
+        ),
+    )
+
+  def _generate_content(self, prompt: str, config: types.GenerateContentConfig):
+    def request(model: str):
+      with self._client() as client:
+        return client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=config,
+        )
+
+    return self.provider.generate(request)
 
   def suggest_categories(self, merchants: list[str], categories: tuple[str, ...]) -> list[dict]:
     if len(merchants) > 100:
@@ -45,15 +71,13 @@ class GeminiAdapter:
         f"Allowed categories: {json.dumps(categories)}\n"
         f"Merchant labels: {json.dumps(merchants)}"
     )
-    with genai.Client(api_key=self.api_key) as client:
-      response = client.models.generate_content(
-          model="gemini-3.8-flash",
-          contents=prompt,
-          config=types.GenerateContentConfig(
-              response_mime_type="application/json",
-              response_schema=CategorySuggestionResponse,
-              temperature=0.1,
-          ),
+    response = self._generate_content(
+        prompt,
+        types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=CategorySuggestionResponse,
+            temperature=0.1,
+        ),
       )
     try:
       payload = json.loads(response.text or "")
@@ -96,15 +120,13 @@ class GeminiAdapter:
         "If a filter is not clear, omit it. Limit results to 20.\n"
         f"Categories: {json.dumps(categories)}\nQuestion: {question}"
     )
-    with genai.Client(api_key=self.api_key) as client:
-      response = client.models.generate_content(
-          model="gemini-3.8-flash",
-          contents=prompt,
-          config=types.GenerateContentConfig(
-              response_mime_type="application/json",
-              response_schema=ChatIntentResponse,
-              temperature=0,
-          ),
+    response = self._generate_content(
+        prompt,
+        types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=ChatIntentResponse,
+            temperature=0,
+        ),
       )
     try:
       return json.loads(response.text or "")

@@ -49,6 +49,7 @@ class DashboardLocalFirstTests(unittest.TestCase):
         )
 
         app = AppTest.from_file(app_path, default_timeout=30).run()
+        app.switch_page("app_pages/review_queue.py").run()
         self.assertFalse(
             any(item.label == "Confirmed transaction type" for item in app.selectbox)
         )
@@ -187,6 +188,7 @@ class DashboardLocalFirstTests(unittest.TestCase):
             prepared.transactions,
         )
         app = AppTest.from_file(app_path, default_timeout=30).run()
+        app.switch_page("app_pages/gemini_tools.py").run()
         next(
             item for item in app.text_input
             if item.label == "Ask about your spending"
@@ -196,6 +198,46 @@ class DashboardLocalFirstTests(unittest.TestCase):
     self.assertEqual(app.exception, [])
     self.assertTrue(
         any("700.00 INR" in item.value for item in app.markdown)
+    )
+
+  def test_chat_shows_retry_guidance_when_gemini_returns_503(self) -> None:
+    from google.genai.errors import APIError
+
+    import expense_tracker.integrations.llm_provider as llm_provider
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    with tempfile.TemporaryDirectory() as data_dir:
+      with patch.dict(
+          os.environ,
+          {"GEMINI_API_KEY": "test-key", "EXPENSE_TRACKER_DATA_DIR": data_dir},
+      ):
+        app = AppTest.from_file(app_path, default_timeout=30).run()
+        app.switch_page("app_pages/gemini_tools.py").run()
+        next(
+            item for item in app.checkbox
+            if item.label == "Allow Gemini fallback for questions local reporting cannot answer"
+        ).set_value(True)
+        next(
+            item for item in app.text_input
+            if item.label == "Ask about your spending"
+        ).set_value("How can I save money in future?")
+        with patch.object(llm_provider.time, "sleep"):
+          with patch(
+              "google.genai.Client",
+              side_effect=APIError(
+                  503,
+                  {"error": {"code": 503, "message": "Service unavailable", "status": "UNAVAILABLE"}},
+              ),
+          ):
+            next(item for item in app.button if item.label == "Ask").click().run()
+
+    self.assertEqual(app.exception, [])
+    self.assertTrue(
+        any(
+            "All configured LLM models failed"
+            in item.value
+            for item in app.error
+        )
     )
 
   def test_app_starts_without_gemini_or_database_records(self) -> None:
@@ -208,7 +250,17 @@ class DashboardLocalFirstTests(unittest.TestCase):
         app = AppTest.from_file(app_path, default_timeout=30).run()
 
     self.assertEqual(app.exception, [])
-    self.assertTrue(any("Gemini is optional" in item.value for item in app.markdown))
+    self.assertEqual(app.title[0].value, "Personal expense tracker")
+    self.assertTrue(
+        any("No transactions have been imported yet" in item.value for item in app.info)
+    )
+    self.assertEqual(app.expander, [])
+    app.switch_page("app_pages/import_statement.py").run()
+    self.assertEqual(app.exception, [])
+    self.assertEqual(
+        app.file_uploader[0].label,
+        "Select a bank statement (CSV, XLSX, or XLS)",
+    )
 
   def test_statement_is_imported_and_categorized_without_an_api_key(self) -> None:
     statement = (
@@ -224,6 +276,7 @@ class DashboardLocalFirstTests(unittest.TestCase):
           patch("google.genai.Client", side_effect=AssertionError("Gemini must not be required for import")),
       ):
         app = AppTest.from_file(app_path, default_timeout=30).run()
+        app.switch_page("app_pages/import_statement.py").run()
         app.file_uploader[0].upload("statement.csv", statement, "text/csv").run()
         next(item for item in app.selectbox if item.label == "Date format").select(
             "Year first (YYYY-MM-DD)"
