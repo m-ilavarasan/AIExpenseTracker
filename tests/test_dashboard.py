@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +9,106 @@ from streamlit.testing.v1 import AppTest
 
 
 class DashboardLocalFirstTests(unittest.TestCase):
+  def test_review_queue_filters_dates_and_uploaded_statements_without_gemini(self) -> None:
+    import pandas as pd
+
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from app import _filter_review_queue
+    from expense_tracker.importers.statement_importer import ColumnMapping, prepare_import
+    from expense_tracker.repositories.sqlite_repository import SQLiteTransactionRepository
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    with tempfile.TemporaryDirectory() as data_dir:
+      with (
+          patch.dict(
+              os.environ,
+              {"GEMINI_API_KEY": "", "EXPENSE_TRACKER_DATA_DIR": data_dir},
+          ),
+          patch(
+              "google.genai.Client",
+              side_effect=AssertionError("Review queue must not call Gemini"),
+          ),
+      ):
+        repository = SQLiteTransactionRepository(Path(data_dir) / "expenses.sqlite3")
+        mapping = ColumnMapping(
+            date_column="Date",
+            description_column="Narration",
+            currency="INR",
+            account_label="Main account",
+            date_format="year_first",
+            debit_column="Debit",
+            credit_column="Credit",
+            source_identity_column=None,
+        )
+        statements = [
+            ("january.csv", "2026-01-03", "UNKNOWN PAYMENT JAN", b"jan-review"),
+            ("february.csv", "2026-02-03", "UNKNOWN PAYMENT FEB", b"feb-review"),
+        ]
+        imported = []
+        for filename, transaction_date, description, payload in statements:
+          prepared = prepare_import(
+              pd.DataFrame(
+                  [{
+                      "Date": transaction_date,
+                      "Narration": description,
+                      "Debit": 100,
+                      "Credit": None,
+                  }]
+              ),
+              mapping,
+              filename,
+              payload,
+          )
+          repository.save_import(
+              prepared.batch_id,
+              prepared.batch_fingerprint,
+              prepared.source_profile,
+              prepared.filename_label,
+              prepared.source_row_count,
+              prepared.transactions,
+          )
+          imported.extend(prepared.transactions)
+
+        self.assertEqual(
+            len(_filter_review_queue(imported, date(2026, 2, 1), date(2026, 2, 28))),
+            1,
+        )
+        app = AppTest.from_file(app_path, default_timeout=30).run()
+        app.switch_page("app_pages/review_queue.py").run()
+        self.assertEqual(app.exception, [])
+        self.assertEqual(
+            next(item for item in app.segmented_control
+                 if item.label == "Filter review queue by").options,
+            ["Date", "Statement"],
+        )
+        self.assertTrue(any(item.label == "From" for item in app.date_input))
+        next(item for item in app.date_input if item.label == "From").set_value(
+            date(2026, 2, 1)
+        ).run()
+        self.assertTrue(
+            any("1 transaction(s) need review" in item.value for item in app.caption)
+        )
+
+        next(
+            item for item in app.segmented_control
+            if item.label == "Filter review queue by"
+        ).set_value("Statement").run()
+        statement_select = next(
+            item for item in app.selectbox if item.label == "Statement"
+        )
+        selected_statement = next(
+            option for option in statement_select.options
+            if "january.csv" in option
+        )
+        statement_select.select(selected_statement).run()
+        self.assertEqual(app.exception, [])
+        self.assertTrue(
+            any("1 transaction(s) need review" in item.value for item in app.caption)
+        )
+        self.assertIn("january.csv", app.dataframe[0].value["Statement"].tolist())
+        self.assertNotIn("february.csv", app.dataframe[0].value["Statement"].tolist())
+
   def test_review_form_confirms_direction_and_saves_reusable_rule(self) -> None:
     import pandas as pd
 

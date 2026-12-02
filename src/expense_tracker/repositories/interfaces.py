@@ -16,6 +16,14 @@ class ImportSaveResult:
     return self.batch_created
 
 
+@dataclass(frozen=True)
+class ImportBatch:
+  id: str
+  filename_label: str
+  imported_at: str
+  transaction_count: int
+
+
 class TransactionRepository(Protocol):
   def save_import(
       self, batch_id: str, batch_fingerprint: str, source_profile: str,
@@ -25,6 +33,8 @@ class TransactionRepository(Protocol):
   def list_transactions(
       self, start_date: date | None = None, end_date: date | None = None
   ) -> list[Transaction]: ...
+
+  def list_import_batches(self) -> list[ImportBatch]: ...
 
   def update_review(
       self, transaction_id: str, category: str,

@@ -18,16 +18,17 @@ flowchart TD
     SVC --> REPO[SQLite repository and schema migrations]
     REPO --> DB[(Local SQLite database)]
     DB --> ANA[Read-only local analytics]
-    ANA --> DASH[Filtered totals, review queue, CSV export and forecast]
+    ANA --> DASH[Filtered totals, date or statement review queue, CSV export and forecast]
     ANA --> CHAT[Typed allowlisted query tools]
-    CHAT -->|Only if enabled| GEMINI[Gemini query interpretation]
-    GEMINI -->|Validated query and filters| CHAT
+    CHAT -->|Only if enabled; question and allowlist| GEMINI[Gemini query interpretation]
+    GEMINI -->|Validated query intent only| CHAT
     CHAT --> ANA
-    ANA -->|Selected aggregate only| GEMINI
     GEMINI --> UI
     UI -->|Explicit opt-in| CAT[Optional sanitized category suggestions]
     CAT --> UI
 ```
+
+![Expense Tracker system architecture](assets/architecture.svg)
 
 ### Dependency direction
 
@@ -161,3 +162,166 @@ recorded aggregates, not financial, tax, investment, or banking advice.
 ```powershell
 python -m unittest discover -s tests -p "test_*.py"
 ```
+
+## Project architecture diagram
+
+The flowchart above shows the major data paths. The folder layout below maps
+those responsibilities to source code:
+
+```text
+app.py                         Streamlit entry point and shared page renderers
+app_pages/                     One top-level script per Streamlit page
+config/settings.py             Environment-based local data directory
+src/expense_tracker/
+  domain/                      Transaction invariants, money, classification
+  importers/                   DataFrame-to-Transaction conversion
+  services/                    Import orchestration and legacy migration
+  repositories/                Persistence contract and SQLite implementation
+  analytics/                   Local spending summaries and recurrence heuristic
+  chat/                        Local question handling and validated query intent
+  integrations/                Gemini prompts, model configuration, retry/fallback
+expense_forecast.py            Local least-squares monthly projection
+tests/                         Unit tests and in-process Streamlit AppTest tests
+docs/                          Architecture, data, API, AI, and learning guides
+```
+
+### Request flows
+
+**Statement import:** The user chooses a statement and maps its columns in
+Streamlit. `prepare_import` validates the mapping and every row, applies
+deterministic local classification, and returns transactions. The import
+service asks the SQLite repository to save them in one transaction. Invalid
+date or amount data stops the import rather than being silently dropped.
+
+**Dashboard/report request:** A page loads transactions from SQLite, applies
+date/currency/category filters in memory, and calculates totals from the
+selected transaction objects. Reports may use pandas to group chart rows.
+These paths do not call Gemini.
+
+**Chat request:** Streamlit attempts a local question parser first. If it
+cannot answer and the user enabled Gemini, the Gemini adapter requests a
+structured intent. Python validates the intent, filters the in-memory local
+transactions, calculates the aggregate, and formats the answer. Gemini does
+not query SQLite or calculate account totals.
+
+### End-to-end user journey
+
+1. Start the app and land on the Dashboard. If the local database is empty, the
+   Dashboard links to Import.
+2. Upload a CSV/Excel file and explicitly select date order, columns, currency,
+   and optional stable transaction identifier.
+3. Review the preview and submit. The app creates transaction records and
+   identifies exact re-imports, stable-ID matches, and possible duplicates.
+4. Visit the Review queue, filter by transaction-date range or uploaded
+   statement, then confirm categories, direction, or duplicate status. A user
+   may optionally save a keyword rule for future imports.
+5. Use Dashboard and Reports for local totals, category pivots, monthly
+   estimates, and recurring-payment candidates.
+6. Export a filtered or full-history CSV if needed. Exports escape
+   spreadsheet-formula prefixes in text cells.
+7. Optionally enable Gemini for sanitized merchant suggestions or unsupported
+   chat questions. AI suggestions are not applied automatically.
+8. Use Local data controls to delete stored records after explicit
+   confirmation.
+
+### Technical design decisions
+
+| Decision | Reason and trade-off |
+|---|---|
+| Modular monolith with layered responsibilities | Keeps deployment simple for a local single-user app while separating UI, domain, services, persistence, analytics, and integrations. It is not designed for horizontal scaling or tenant isolation. |
+| Local-first SQLite | Keeps the app usable offline and avoids a hosted database. It is not encrypted by the app and is not a multi-user database. |
+| Domain transaction dataclass | Gives imports, reviews, analytics, and chat one typed record shape independent of Streamlit and SQLite. |
+| Repository protocol | Separates service orchestration from the SQLite adapter and enables tests to use a substitute implementation. |
+| Integer minor units plus `Decimal` conversion | Makes stored arithmetic exact for supported currency precision; display formatting happens at the boundary. |
+| Explicit column mapping | Avoids unsafe assumptions about bank-specific column headings, but requires user setup for each statement format. |
+| Deterministic local rules | Provides predictable imports without network access; ambiguous cases go to review instead of being silently guessed. |
+| Optional Gemini adapter | Supports suggestions and flexible query interpretation without making AI the source of accounting truth. |
+| Structured, allowlisted chat intents | Limits the LLM to query choices and filters; actual selection and arithmetic remain Python-side. |
+| Schema versioning and import fingerprints | Supports incremental database changes and avoids adding the same file/mapping batch twice. |
+| pandas at tabular boundaries | Simplifies file reading, report grouping, and chart preparation without making pandas the domain model. |
+
+### Production-readiness assessment
+
+**Suitable today:** a single-user, locally run learning/portfolio application
+for manually imported statements, provided the user backs up and protects the
+local database.
+
+**Not ready as a public or multi-user service:** there is no authentication,
+tenant isolation, hosted-database concurrency strategy, backup/restore
+workflow, app-managed database encryption, or operational monitoring. The
+Streamlit process can see uploaded statement bytes. Do not expose it on an
+untrusted network or use it for multiple users without a separate threat model
+and deployment design.
+
+| Area | Assessment |
+|---|---|
+| Core correctness | Good foundations: explicit mapping, typed records, money validation, transactions, schema migrations, and focused tests. Classification and duplicate matching are intentionally heuristic/exact and require review. |
+| API resilience | Retries transient Gemini failures and uses a fallback model; API requests are optional. No circuit breaker or persistent health state is implemented. |
+| Privacy | Local-first and explicit opt-in; raw source rows are still stored locally in SQLite. Gemini receives selected sanitized text only. |
+| Operations | Minimal: local process and SQLite. Add backups, restore tests, structured operational logging, health checks, and dependency-update policy before deployment. |
+| Performance | Reasonable for personal statement sizes. Uploads and transaction history are loaded into memory, and no explicit upload-size or database-history bound is present. |
+| Accessibility | Uses native Streamlit controls and tables. Review page-specific keyboard/screen-reader behavior before a public release. |
+
+### Security review
+
+This is a code-based risk assessment, not a penetration test or a guarantee of
+security.
+
+**Positive controls observed**
+
+- Gemini is optional, requires an API key, and each AI feature has explicit
+  user opt-in.
+- Statement contents and transaction rows are not sent to Gemini. Chat sends
+  a redacted question and category allowlist; categorization sends sanitized
+  merchant labels and the allowlist.
+- Gemini output is parsed and checked against typed structures, an allowed
+  tool list, dates, currency format, categories, and result limits. The LLM
+  cannot submit SQL or write to the database.
+- SQLite queries bind values as parameters. Bulk-review SQL creates only the
+  placeholder count dynamically; transaction IDs remain bound parameters.
+- Legacy migration opens the old database read-only and requires explicit
+  submission.
+- CSV exports escape common spreadsheet formula prefixes in text cells.
+- Dynamic values inserted in the dashboard's custom HTML are HTML-escaped;
+  category bar width and hue are derived from numeric calculations.
+- File permission changes are attempted for the data directory and database.
+
+**Residual risks and production actions**
+
+- The app stores original source-row JSON, descriptions, and transaction
+  metadata locally. SQLite is not encrypted. Use OS disk encryption and
+  protected backups; consider app-level encryption only with a sound key
+  management plan.
+- `os.chmod` failures are ignored and Windows permissions do not map exactly
+  to POSIX mode bits. Do not treat this as guaranteed access control.
+- There is no authentication or tenant boundary. A remotely accessible
+  Streamlit deployment could expose every record in its database to a user
+  with access to the app.
+- Uploaded files are parsed into memory and have no app-level size/row limit.
+  Add explicit upload and row limits before allowing untrusted or remote users.
+- `unsafe_allow_html=True` is used for dashboard cards. Current dynamic labels
+  are escaped, and the inserted style values are calculated, but future changes
+  must preserve escaping and avoid interpolating untrusted HTML/CSS.
+- Merchant labels and questions are user-controlled prompt text. A malicious
+  prompt can influence a model response; downstream allowlists and validation
+  reduce impact but cannot guarantee the suggestion is semantically correct.
+- Provider failures are logged with their exception text. Review SDK error
+  contents before using centralized logs; avoid adding prompts, API keys, or
+  transaction data to logs.
+- Delete-all uses SQLite deletes and `secure_delete`; this is not a guarantee
+  of forensic erasure from SSDs, backups, filesystem snapshots, or exports.
+- No request rate limit, circuit breaker, monitoring, dependency scanning, or
+  automated backup policy is provided.
+
+Before public deployment, add authentication and authorization, isolate each
+user's database, set upload limits, configure secure secrets, review
+Streamlit's network exposure, run dependency/security scans, test backup and
+restore, and document retention/deletion behavior.
+
+## More detailed project documents
+
+- [Database schema and persistence](database.md)
+- [Request and API sequence flows](api-flow.md)
+- [Local classification and Gemini workflows](ai-workflow.md)
+- [Detailed function analysis of the supplied LLM-provider test](function-breakdown.md)
+- [Interview preparation, resume text, and future enhancements](interview-preparation.md)

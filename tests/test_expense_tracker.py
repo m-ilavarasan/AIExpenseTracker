@@ -87,6 +87,33 @@ class ExpenseTrackerTests(unittest.TestCase):
     self.assertEqual(result["result"][0]["total_minor"], 35000)
     self.assertEqual(result["count"], 2)
 
+  def test_import_batches_list_uploaded_statement_names(self) -> None:
+    statements = [
+        ("march.csv", b"march-batch"),
+        ("april.csv", b"april-batch"),
+    ]
+    for filename, payload in statements:
+      prepared = prepare_import(
+          pd.DataFrame(
+              [{
+                  "Date": "2026-03-01",
+                  "Narration": f"UNKNOWN PAYMENT {filename}",
+                  "Debit": 10,
+                  "Credit": None,
+                  "Reference": filename,
+              }]
+          ),
+          self.mapping(),
+          filename,
+          payload,
+      )
+      self.save_import(prepared)
+
+    batches = self.repository.list_import_batches()
+
+    self.assertEqual({batch.filename_label for batch in batches}, {"march.csv", "april.csv"})
+    self.assertEqual({batch.transaction_count for batch in batches}, {1})
+
   def test_indian_clearing_corp_is_categorized_as_investment_transfer(self) -> None:
     prepared = prepare_import(
         pd.DataFrame(

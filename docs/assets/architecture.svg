@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
-  <title id="title">Expense Tracker end-to-end architecture</title>
-  <desc id="desc">Synthetic architecture diagram showing statement upload, local merchant categorization and cache, Gemini categorization, dashboard, local numeric chat, and Gemini chat.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="880" viewBox="0 0 1200 880" role="img" aria-labelledby="title desc">
+  <title id="title">Expense Tracker system architecture</title>
+  <desc id="desc">Local-first modular monolith with a Streamlit UI, mapped statement importer, domain rules, application services, SQLite repository, local reports and review queue, and optional privacy-bounded Gemini workflows.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
       <path d="M0,0 L0,6 L9,3 z" fill="#7183a5"/>
@@ -19,71 +19,99 @@
       .tiny { font: 12px Arial, sans-serif; fill: #66748c; }
       .arrow { fill: none; stroke: #7183a5; stroke-width: 2; marker-end: url(#arrow); }
       .dash { fill: none; stroke: #8998b2; stroke-width: 1.8; stroke-dasharray: 6 5; marker-end: url(#arrow); }
+      .line { fill: none; stroke: #8998b2; stroke-width: 1.8; }
       .tag { fill: #e7edf7; rx: 9; }
       .tagtext { font: 700 11px Arial, sans-serif; fill: #52617b; }
     </style>
   </defs>
-  <rect class="bg" width="1200" height="760" rx="22"/>
-  <text class="title" x="48" y="58">Private AI Expense Tracker</text>
-  <text class="subtitle" x="48" y="84">End-to-end data flow · local-first classification · Gemini only for uncached labels and open-ended chat</text>
+  <rect class="bg" width="1200" height="880" rx="22"/>
+  <text class="title" x="48" y="52">Expense Tracker system architecture</text>
+  <text class="subtitle" x="48" y="78">Local-first modular monolith · layered responsibilities · SQLite as the local source of truth</text>
 
-  <rect class="box blue" x="50" y="130" width="210" height="96"/>
-  <text class="head" x="70" y="161">1 · Statement</text>
-  <text class="body" x="70" y="185">CSV / Excel upload</text>
-  <text class="body" x="70" y="205">Map date, narration, debit</text>
+  <rect class="box blue" x="45" y="120" width="245" height="124"/>
+  <text class="head" x="65" y="151">1 · Streamlit UI</text>
+  <text class="body" x="65" y="176">app.py + app_pages/</text>
+  <text class="body" x="65" y="198">Import, reports, transactions</text>
+  <text class="body" x="65" y="220">Review by date or statement</text>
 
-  <rect class="box" x="315" y="130" width="230" height="96"/>
-  <text class="head" x="335" y="161">2 · Prepare data</text>
-  <text class="body" x="335" y="185">pandas parses and filters</text>
-  <text class="body" x="335" y="205">Positive debit transactions</text>
+  <rect class="box" x="330" y="120" width="250" height="124"/>
+  <text class="head" x="350" y="151">2 · Import and domain</text>
+  <text class="body" x="350" y="176">Map CSV / Excel columns</text>
+  <text class="body" x="350" y="198">Validate typed transactions</text>
+  <text class="body" x="350" y="220">Apply deterministic local rules</text>
 
-  <rect class="box green" x="600" y="130" width="250" height="96"/>
-  <text class="head" x="620" y="161">3 · Local-first match</text>
-  <text class="body" x="620" y="185">Clean unique narration tokens</text>
-  <text class="body" x="620" y="205">Cache → keyword rules</text>
+  <rect class="box green" x="620" y="120" width="225" height="124"/>
+  <text class="head" x="640" y="151">3 · Application services</text>
+  <text class="body" x="640" y="176">Import orchestration</text>
+  <text class="body" x="640" y="198">Legacy migration workflow</text>
+  <text class="body" x="640" y="220">Coordinates validation and save</text>
 
-  <rect class="box purple" x="910" y="130" width="240" height="96"/>
-  <text class="head" x="930" y="161">4 · Gemini categorize</text>
-  <text class="body" x="930" y="185">Unmatched tokens only</text>
-  <text class="body" x="930" y="205">JSON schema · batches ≤150</text>
+  <rect class="box orange" x="885" y="120" width="270" height="124"/>
+  <text class="head" x="905" y="151">4 · Repository and storage</text>
+  <text class="body" x="905" y="176">Repository protocol → SQLite</text>
+  <text class="body" x="905" y="198">Batches, rows, rules, audit events</text>
+  <text class="body" x="905" y="220">Versioned schema · local only</text>
 
-  <path class="arrow" d="M260 178 H307"/>
-  <path class="arrow" d="M545 178 H592"/>
-  <path class="arrow" d="M850 178 H902"/>
-  <path class="dash" d="M1030 230 V270 H730 V235"/>
-  <text class="tiny" x="820" y="263">save new mappings to local cache</text>
+  <path class="arrow" d="M290 182 H322"/>
+  <path class="arrow" d="M580 182 H612"/>
+  <path class="arrow" d="M845 182 H877"/>
 
-  <rect class="box blue" x="315" y="320" width="350" height="116"/>
-  <text class="head" x="337" y="352">5 · Report in Streamlit</text>
-  <text class="body" x="337" y="378">Category totals · merchant details</text>
-  <text class="body" x="337" y="399">Complete categorized CSV download</text>
-  <text class="tiny" x="337" y="420">Preview capped at 1,000 rows</text>
+  <path class="line" d="M1020 244 V292"/>
+  <path class="line" d="M215 292 H985"/>
+  <path class="arrow" d="M215 292 V322"/>
+  <path class="arrow" d="M600 292 V322"/>
+  <path class="arrow" d="M985 292 V322"/>
+  <text class="tiny" x="485" y="284">Read local transactions and import-batch metadata</text>
 
-  <rect class="box green" x="735" y="320" width="210" height="116"/>
-  <text class="head" x="755" y="352">6a · Numeric chat</text>
-  <text class="body" x="755" y="378">Recognized totals and</text>
-  <text class="body" x="755" y="399">rankings computed locally</text>
-  <text class="tiny" x="755" y="420">No Gemini request</text>
+  <rect class="box green" x="50" y="330" width="330" height="140"/>
+  <text class="head" x="72" y="362">Local analytics</text>
+  <text class="body" x="72" y="388">Dashboard totals and category summaries</text>
+  <text class="body" x="72" y="410">Recurring candidates and forecast</text>
+  <text class="body" x="72" y="432">Calculated in Python from local rows</text>
+  <text class="tiny" x="72" y="454">No Gemini request for reports</text>
 
-  <rect class="box purple" x="985" y="320" width="165" height="116"/>
-  <text class="head" x="1004" y="352">6b · Open chat</text>
-  <text class="body" x="1004" y="378">Relevant aggregates</text>
-  <text class="body" x="1004" y="399">→ streamed answer</text>
-  <text class="tiny" x="1004" y="420">Gemini API</text>
+  <rect class="box blue" x="435" y="330" width="330" height="140"/>
+  <text class="head" x="457" y="362">Statement-aware review queue</text>
+  <text class="body" x="457" y="388">Inclusive transaction-date range</text>
+  <text class="body" x="457" y="410">Or exact import batch / statement</text>
+  <text class="body" x="457" y="432">Search, classify, and audit corrections</text>
+  <text class="tiny" x="457" y="454">Filename and import time identify a batch</text>
 
-  <path class="arrow" d="M725 226 V278 H490 V312"/>
-  <path class="arrow" d="M665 378 H727"/>
-  <path class="arrow" d="M945 378 H977"/>
-  <path class="dash" d="M1067 312 V276 H845 V312"/>
-  <text class="tiny" x="916" y="269">fallback when needed</text>
+  <rect class="box" x="820" y="330" width="330" height="140"/>
+  <text class="head" x="842" y="362">Reports and data export</text>
+  <text class="body" x="842" y="388">Category pivots and merchant details</text>
+  <text class="body" x="842" y="410">Transactions and filtered CSV exports</text>
+  <text class="body" x="842" y="432">Spreadsheet formula prefixes escaped</text>
+  <text class="tiny" x="842" y="454">Source rows remain in local SQLite</text>
 
-  <rect class="box orange" x="315" y="500" width="835" height="94"/>
-  <text class="head" x="340" y="533">Server-side configuration &amp; data boundaries</text>
-  <text class="body" x="340" y="558">GEMINI_API_KEY stays in environment / .env · original statement is not uploaded wholesale</text>
-  <text class="body" x="340" y="579">Categorization sends cleaned tokens; chat sends selected aggregates, question, and short history</text>
-  <path class="dash" d="M1030 500 V451"/>
+  <path class="arrow" d="M215 470 V512"/>
+  <path class="arrow" d="M600 470 V512"/>
+  <path class="arrow" d="M985 470 V512"/>
 
-  <rect class="tag" x="50" y="640" width="1100" height="62"/>
-  <text class="tagtext" x="72" y="666">CURRENT SCOPE</text>
-  <text class="body" x="72" y="687">One uploaded statement per analysis · local JSON merchant cache · no active multi-statement SQLite reporting</text>
+  <rect class="box blue" x="50" y="520" width="330" height="128"/>
+  <text class="head" x="72" y="552">Local chat path</text>
+  <text class="body" x="72" y="578">Common spending questions answered first</text>
+  <text class="body" x="72" y="600">Local query tools calculate exact totals</text>
+  <text class="body" x="72" y="622">Chat history is session-only</text>
+
+  <rect class="box purple" x="435" y="520" width="330" height="128"/>
+  <text class="head" x="457" y="552">Optional Gemini adapter</text>
+  <text class="body" x="457" y="578">Requires API key and explicit opt-in</text>
+  <text class="body" x="457" y="600">Category suggestions stay suggestions</text>
+  <text class="body" x="457" y="622">Chat response is validated by Python</text>
+
+  <rect class="box purple" x="820" y="520" width="330" height="128"/>
+  <text class="head" x="842" y="552">Gemini API</text>
+  <text class="body" x="842" y="578">Sanitized merchant labels + categories</text>
+  <text class="body" x="842" y="600">Or redacted question + category allowlist</text>
+  <text class="body" x="842" y="622">Returns suggestions or structured intent</text>
+
+  <path class="dash" d="M380 584 H427"/>
+  <path class="dash" d="M765 584 H812"/>
+  <path class="dash" d="M812 628 H765"/>
+
+  <rect class="tag" x="50" y="700" width="1100" height="112"/>
+  <text class="tagtext" x="72" y="730">DATA BOUNDARIES AND SYSTEM SCOPE</text>
+  <text class="body" x="72" y="757">Statement files and transaction rows stay local; no raw rows or computed aggregates are sent to Gemini.</text>
+  <text class="body" x="72" y="780">Python validates model intent and performs all financial calculations. The app is designed for one local user, not multi-tenant deployment.</text>
 </svg>

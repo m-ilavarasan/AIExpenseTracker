@@ -19,7 +19,7 @@ from expense_tracker.domain.classification import (
     normalize_description,
     validate_classification,
 )
-from expense_tracker.repositories.interfaces import ImportSaveResult
+from expense_tracker.repositories.interfaces import ImportBatch, ImportSaveResult
 
 
 class SQLiteTransactionRepository:
@@ -275,6 +275,22 @@ class SQLiteTransactionRepository:
           parameters,
       ).fetchall()
     return [self._transaction_from_row(row) for row in rows]
+
+  def list_import_batches(self) -> list[ImportBatch]:
+    with self._connection() as connection:
+      rows = connection.execute(
+          """SELECT id, filename_label, imported_at, transaction_count
+             FROM import_batches ORDER BY imported_at DESC, filename_label, id"""
+      ).fetchall()
+    return [
+        ImportBatch(
+            id=row["id"],
+            filename_label=row["filename_label"],
+            imported_at=row["imported_at"],
+            transaction_count=row["transaction_count"],
+        )
+        for row in rows
+    ]
 
   def update_review(
       self, transaction_id: str, category: str,

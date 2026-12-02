@@ -21,6 +21,13 @@ accounting decisions.
 
 See [docs/architecture.md](docs/architecture.md) for the application layers,
 SQLite schema, import behavior, and Gemini privacy boundaries.
+For a source-by-source reverse-engineering walkthrough, start at
+[docs/developer-guide/README.md](docs/developer-guide/README.md).
+The expanded project documentation is indexed in
+[docs/architecture.md](docs/architecture.md) and includes
+[database details](docs/database.md), [request/API flows](docs/api-flow.md),
+[AI workflows](docs/ai-workflow.md), a [function breakdown](docs/function-breakdown.md),
+and [interview preparation](docs/interview-preparation.md).
 
 ## Features
 
@@ -36,6 +43,8 @@ SQLite schema, import behavior, and Gemini privacy boundaries.
   the original source values untouched in the local database.
 - Search the review queue and apply one category to matching transactions in
   bulk. Optionally save the searched keyword as a rule for future imports.
+- Filter review items by an inclusive transaction-date range or by a specific
+  uploaded statement; the queue shows each row's source statement.
 - Review by direction and category; transaction type is inferred locally.
 - Existing category labels are migrated to the preferred labels while income,
   refund, and transfer categories remain available where appropriate.
@@ -139,6 +148,33 @@ tests/                               Unit and Streamlit workflow tests
 requirements.txt                     Runtime dependencies
 pyproject.toml                       Package/build configuration
 ```
+
+## System design
+
+This project uses a **local-first modular monolith** with a layered design and
+the repository pattern. Streamlit is the presentation layer; import and chat
+services coordinate workflows; domain models and deterministic rules define
+transaction behavior; and a repository interface separates persistence from
+the SQLite implementation. Analytics, review filtering, and forecasts run
+locally. Gemini is an optional integration, not the source of accounting
+decisions.
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Expense Tracker system architecture showing Streamlit, import and domain layers, SQLite persistence, local reports and review filters, and optional Gemini integration" width="100%">
+</p>
+
+| Layer | Responsibility |
+|---|---|
+| Presentation | `app.py` and `app_pages/` render the Streamlit pages and collect explicit user choices. |
+| Import and domain | Importers parse mapped files; domain models validate transactions and deterministic rules classify known cases. |
+| Application services | Import and migration services coordinate validation and persistence. |
+| Persistence | The repository protocol is implemented by SQLite, which stores import batches, transactions, rules, and correction history. |
+| Local analytics | Dashboard, reports, review filters, exports, and forecasts operate on locally loaded transaction data. |
+| Optional integration | Gemini can suggest categories or interpret an opted-in chat question; Python validates results and computes financial totals locally. |
+
+This is a single-user local application, not a distributed or multi-tenant
+service. See [docs/architecture.md](docs/architecture.md) for request flows,
+data boundaries, design trade-offs, and production limitations.
 
 ## Import and classification notes
 

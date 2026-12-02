@@ -404,7 +404,7 @@ def _show_import_form() -> bool:
           st.session_state["transaction_repository"],
           dataframe,
           mapping,
-          "uploaded statement",
+          uploaded_file.name,
           uploaded_file.getvalue(),
       )
     except (ValueError, KeyError, sqlite3.Error) as error:
@@ -463,13 +463,86 @@ def _show_legacy_migration(repository: SQLiteTransactionRepository) -> None:
       )
 
 
-def _show_review_queue(transactions) -> None:
+def _filter_review_queue(
+    transactions,
+    start_date=None,
+    end_date=None,
+    import_batch_id: str | None = None,
+):
   review_items = [
       transaction for transaction in transactions
       if transaction.review_status in (
           ReviewStatus.NEEDS_REVIEW, ReviewStatus.DUPLICATE_CANDIDATE
       )
   ]
+  if import_batch_id is not None:
+    return [
+        item for item in review_items
+        if item.import_batch_id == import_batch_id
+    ]
+  if start_date is not None and end_date is not None:
+    return [
+        item for item in review_items
+        if start_date <= item.transaction_date <= end_date
+    ]
+  return review_items
+
+
+def _show_review_queue(transactions, import_batches) -> None:
+  filter_mode = st.segmented_control(
+      "Filter review queue by",
+      options=["Date", "Statement"],
+      default="Date",
+      key="review_queue_filter_mode",
+  )
+  review_items = _filter_review_queue(transactions)
+  if filter_mode == "Date":
+    date_controls = st.columns(2)
+    with date_controls[0]:
+      start_date = st.date_input(
+          "From",
+          value=min(item.transaction_date for item in transactions),
+          key="review_queue_start_date",
+      )
+    with date_controls[1]:
+      end_date = st.date_input(
+          "To",
+          value=max(item.transaction_date for item in transactions),
+          key="review_queue_end_date",
+      )
+    if start_date > end_date:
+      st.warning("The start date must be on or before the end date.")
+      review_items = []
+    else:
+      review_items = _filter_review_queue(
+          transactions, start_date=start_date, end_date=end_date
+      )
+  elif import_batches:
+    statement_labels = {
+        batch.id: (
+            f"{batch.filename_label} · {batch.imported_at} · {batch.id[:8]}"
+        )
+        for batch in import_batches
+    }
+    selected_label = st.selectbox(
+        "Statement",
+        options=list(statement_labels.values()),
+        key="review_queue_statement",
+    )
+    selected_batch_id = next(
+        batch_id for batch_id, label in statement_labels.items()
+        if label == selected_label
+    )
+    review_items = _filter_review_queue(
+        transactions, import_batch_id=selected_batch_id
+    )
+  else:
+    st.info("No uploaded statements are available.")
+    review_items = []
+
+  statement_names = {
+      batch.id: batch.filename_label for batch in import_batches
+  }
   st.subheader("Review queue")
   st.caption(
       f"{len(review_items)} transaction(s) need review. Search a merchant or narration "
@@ -497,6 +570,7 @@ def _show_review_queue(transactions) -> None:
   preview = [
       {
           "Date": item.transaction_date.isoformat(),
+          "Statement": statement_names.get(item.import_batch_id, "Unknown statement"),
           "Amount": f"{amount_major(item):,.2f} {item.currency}",
           "Merchant": item.merchant or "Unknown",
           "Direction": {
@@ -964,12 +1038,12 @@ def _render_import_page(repository: SQLiteTransactionRepository) -> None:
   _show_pending_notices()
 
 
-def _render_review_page(transactions) -> None:
+def _render_review_page(transactions, repository: SQLiteTransactionRepository) -> None:
   if not transactions:
     _show_empty_page("Review queue")
     return
   st.title("Review queue")
-  _show_review_queue(transactions)
+  _show_review_queue(transactions, repository.list_import_batches())
   _show_pending_notices()
 
 
