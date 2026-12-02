@@ -1,93 +1,115 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="790" viewBox="0 0 1200 790" role="img" aria-labelledby="title desc">
-  <title id="title">Illustrative expense report sample</title>
-  <desc id="desc">Synthetic sample dashboard with expense totals, a category chart, and merchant details.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="830" viewBox="0 0 1200 830" role="img" aria-labelledby="title desc">
+  <title id="title">Illustrative Personal Expense Tracker dashboard</title>
+  <desc id="desc">Synthetic dashboard matching the current app layout, with date, currency, and category filters, expense metrics, category totals, and local report insights.</desc>
   <defs>
+    <linearGradient id="hero-gradient" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#172641"/>
+      <stop offset="1" stop-color="#111b2e"/>
+    </linearGradient>
     <style>
-      .bg { fill: #f3f6fb; }
-      .panel { fill: #fff; stroke: #e1e7f0; stroke-width: 1.2; }
-      .navy { fill: #182744; }
-      .h1 { font: 700 25px Arial, sans-serif; fill: #182744; }
-      .h2 { font: 700 17px Arial, sans-serif; fill: #21314f; }
-      .label { font: 12px Arial, sans-serif; fill: #738098; }
-      .value { font: 700 23px Arial, sans-serif; fill: #1e2d49; }
-      .text { font: 13px Arial, sans-serif; fill: #465671; }
-      .small { font: 11px Arial, sans-serif; fill: #7b879a; }
-      .white { font: 700 16px Arial, sans-serif; fill: #fff; }
-      .barbg { fill: #edf1f7; rx: 5; }
-      .bar { fill: #4b7cf3; rx: 5; }
-      .line { stroke: #e8edf4; }
-      .pill { fill: #eaf8f1; rx: 10; }
-      .pilltext { font: 700 11px Arial, sans-serif; fill: #2a8054; }
+      .bg { fill: #f5f7fb; }
+      .hero, .panel, .metric { stroke: #293b5a; stroke-width: 1.4; }
+      .hero { fill: url(#hero-gradient); }
+      .panel, .metric { fill: #142137; }
+      .h1 { font: 700 27px Arial, sans-serif; fill: #f4f7ff; }
+      .h2 { font: 650 18px Arial, sans-serif; fill: #eaf0fb; }
+      .label { font: 700 11px Arial, sans-serif; letter-spacing: 1px; fill: #98a9c3; }
+      .value { font: 700 22px Arial, sans-serif; fill: #f0f4fc; }
+      .body { font: 13px Arial, sans-serif; fill: #b5c1d4; }
+      .small { font: 12px Arial, sans-serif; fill: #9baac0; }
+      .filter { fill: #fff; stroke: #d7dfec; stroke-width: 1.2; rx: 9; }
+      .filter-label { font: 700 11px Arial, sans-serif; letter-spacing: 1px; fill: #738098; }
+      .filter-value { font: 13px Arial, sans-serif; fill: #1d2b45; }
+      .track { fill: #26344b; rx: 5; }
+      .bar { rx: 5; }
+      .pill { fill: #173a3a; stroke: #28564e; stroke-width: 1; rx: 12; }
+      .pilltext { font: 700 10px Arial, sans-serif; letter-spacing: .8px; fill: #6fe0c1; }
+      .button { fill: #416fe0; rx: 8; }
+      .buttontext { font: 700 12px Arial, sans-serif; fill: #fff; }
+      .note { font: 11px Arial, sans-serif; fill: #7f91ac; }
     </style>
   </defs>
-  <rect class="bg" width="1200" height="790" rx="20"/>
-  <path class="navy" d="M20 20 H1180 V96 H20 Z" rx="18"/>
-  <text class="white" x="50" y="62">Private Bank Statement AI Expense Tracker</text>
-  <text x="50" y="82" style="font:12px Arial,sans-serif;fill:#c5d2e8">ILLUSTRATIVE SAMPLE · SYNTHETIC DATA ONLY</text>
-  <text class="small" x="970" y="62" style="fill:#d7e0f0">February 2026 statement</text>
+  <rect class="bg" width="1200" height="830" rx="20"/>
 
-  <rect class="panel" x="42" y="122" width="350" height="112" rx="14"/>
-  <text class="label" x="66" y="155">TOTAL EXPENSES</text>
-  <text class="value" x="66" y="192">₹42,680.00</text>
-  <text class="small" x="66" y="215">Across 86 debit transactions</text>
+  <rect class="hero" x="30" y="24" width="1140" height="112" rx="18"/>
+  <text class="h1" x="58" y="66">Personal Expense Tracker</text>
+  <text class="label" x="58" y="92">PRIVATE, LOCAL-FIRST STATEMENT DASHBOARD</text>
+  <rect class="pill" x="1000" y="51" width="130" height="28"/>
+  <text class="pilltext" x="1022" y="69">LOCAL-FIRST</text>
+  <text class="small" x="1000" y="101">SYNTHETIC SAMPLE DATA</text>
 
-  <rect class="panel" x="425" y="122" width="350" height="112" rx="14"/>
-  <text class="label" x="449" y="155">TOP CATEGORY</text>
-  <text class="value" x="449" y="192">Food &amp; Dining</text>
-  <text class="small" x="449" y="215">₹12,450.00 · 29.2% of spend</text>
+  <rect class="filter" x="45" y="158" width="255" height="72"/>
+  <text class="filter-label" x="62" y="181">FROM</text>
+  <text class="filter-value" x="62" y="210">2026-02-01</text>
+  <rect class="filter" x="320" y="158" width="255" height="72"/>
+  <text class="filter-label" x="337" y="181">THROUGH</text>
+  <text class="filter-value" x="337" y="210">2026-02-28</text>
+  <rect class="filter" x="595" y="158" width="255" height="72"/>
+  <text class="filter-label" x="612" y="181">CURRENCY</text>
+  <text class="filter-value" x="612" y="210">INR</text>
+  <rect class="filter" x="870" y="158" width="285" height="72"/>
+  <text class="filter-label" x="887" y="181">CATEGORY</text>
+  <text class="filter-value" x="887" y="210">All categories</text>
 
-  <rect class="panel" x="808" y="122" width="350" height="112" rx="14"/>
-  <text class="label" x="832" y="155">LOCAL MATCHING</text>
-  <text class="value" x="832" y="192">78 merchants</text>
-  <text class="small" x="832" y="215">Resolved by cache or local rules</text>
+  <rect class="metric" x="45" y="252" width="350" height="125" rx="15"/>
+  <text class="label" x="68" y="282">TOTAL EXPENSES</text>
+  <text class="value" x="68" y="317">42,680.00 INR</text>
+  <text class="small" x="68" y="347">Across 86 reviewed debit transactions</text>
 
-  <rect class="panel" x="42" y="258" width="535" height="486" rx="14"/>
-  <text class="h2" x="68" y="294">Expense Summary by Category</text>
-  <text class="small" x="68" y="316">All categories · illustrative values in INR</text>
-  <text class="text" x="68" y="353">Food &amp; Dining</text>
-  <rect class="barbg" x="220" y="340" width="270" height="14"/><rect x="220" y="340" width="230" height="14" rx="5" fill="#e55454"/>
-  <text class="text" x="500" y="353">₹12,450</text>
-  <text class="text" x="68" y="382">Groceries</text>
-  <rect class="barbg" x="220" y="369" width="270" height="14"/><rect x="220" y="369" width="152" height="14" rx="5" fill="#2ea87e"/>
-  <text class="text" x="500" y="382">₹8,200</text>
-  <text class="text" x="68" y="411">Utilities &amp; Bills</text>
-  <rect class="barbg" x="220" y="398" width="270" height="14"/><rect x="220" y="398" width="130" height="14" rx="5" fill="#d58b23"/>
-  <text class="text" x="500" y="411">₹7,050</text>
-  <text class="text" x="68" y="440">Investments &amp; SIP</text>
-  <rect class="barbg" x="220" y="427" width="270" height="14"/><rect x="220" y="427" width="116" height="14" rx="5" fill="#8155c7"/>
-  <text class="text" x="500" y="440">₹6,280</text>
-  <text class="text" x="68" y="469">Travel &amp; Fuel</text>
-  <rect class="barbg" x="220" y="456" width="270" height="14"/><rect x="220" y="456" width="98" height="14" rx="5" fill="#3185c5"/>
-  <text class="text" x="500" y="469">₹5,300</text>
-  <text class="text" x="68" y="498">Shopping</text>
-  <rect class="barbg" x="220" y="485" width="270" height="14"/><rect x="220" y="485" width="88" height="14" rx="5" fill="#c45391"/>
-  <text class="text" x="500" y="498">₹4,760</text>
-  <text class="text" x="68" y="527">Rent &amp; Housing</text>
-  <rect class="barbg" x="220" y="514" width="270" height="14"/><rect x="220" y="514" width="80" height="14" rx="5" fill="#708d39"/>
-  <text class="text" x="500" y="527">₹4,320</text>
-  <text class="text" x="68" y="556">Medical &amp; Health</text>
-  <rect class="barbg" x="220" y="543" width="270" height="14"/><rect x="220" y="543" width="65" height="14" rx="5" fill="#23a6a6"/>
-  <text class="text" x="500" y="556">₹3,510</text>
-  <text class="text" x="68" y="585">Personal Transfer</text>
-  <rect class="barbg" x="220" y="572" width="270" height="14"/><rect x="220" y="572" width="56" height="14" rx="5" fill="#bd6537"/>
-  <text class="text" x="500" y="585">₹3,020</text>
-  <text class="text" x="68" y="614">Other</text>
-  <rect class="barbg" x="220" y="601" width="270" height="14"/><rect x="220" y="601" width="49" height="14" rx="5" fill="#596bba"/>
-  <text class="text" x="500" y="614">₹2,650</text>
-  <text class="text" x="68" y="643">Other Invest</text>
-  <rect class="barbg" x="220" y="630" width="270" height="14"/><rect x="220" y="630" width="36" height="14" rx="5" fill="#a74451"/>
-  <text class="text" x="500" y="643">₹1,940</text>
-  <text class="text" x="68" y="672">Fees</text>
-  <rect class="barbg" x="220" y="659" width="270" height="14"/><rect x="220" y="659" width="24" height="14" rx="5" fill="#727272"/>
-  <text class="text" x="500" y="672">₹1,280</text>
+  <rect class="metric" x="425" y="252" width="350" height="125" rx="15"/>
+  <text class="label" x="448" y="282">TOP CATEGORY</text>
+  <text class="value" x="448" y="317">Food &amp; Dining</text>
+  <text class="small" x="448" y="347">12,450.00 INR · 29.2% of spending</text>
 
-  <rect class="panel" x="600" y="258" width="558" height="486" rx="14"/>
-  <text class="h2" x="626" y="294">Report insights</text>
-  <rect class="pill" x="626" y="321" width="150" height="25"/><text class="pilltext" x="640" y="338">LOCAL-FIRST</text>
-  <text class="text" x="626" y="378">• Select a category to inspect its merchants.</text>
-  <text class="text" x="626" y="413">• Select transactions to correct their category.</text>
-  <text class="text" x="626" y="448">• Common spending questions are answered locally.</text>
-  <text class="text" x="626" y="483">• Gemini is an optional fallback for other questions.</text>
-  <text class="text" x="626" y="518">• Forecasts show the next 12 months.</text>
-  <text class="small" x="626" y="558">All report totals are calculated on this device.</text>
+  <rect class="metric" x="805" y="252" width="350" height="125" rx="15"/>
+  <text class="label" x="828" y="282">LOCAL MATCHING</text>
+  <text class="value" x="828" y="317">78 merchants</text>
+  <text class="small" x="828" y="347">14 transaction(s) still need review</text>
+
+  <rect class="panel" x="45" y="402" width="535" height="385" rx="16"/>
+  <text class="h2" x="70" y="440">Expense Summary by Category</text>
+  <text class="small" x="70" y="465">Reviewed spending in the selected date range</text>
+
+  <text class="body" x="70" y="510">Food &amp; Dining</text>
+  <rect class="track" x="235" y="495" width="245" height="12"/>
+  <rect class="bar" x="235" y="495" width="245" height="12" fill="#e55454"/>
+  <text class="small" x="493" y="506">12,450</text>
+
+  <text class="body" x="70" y="550">Groceries</text>
+  <rect class="track" x="235" y="535" width="245" height="12"/>
+  <rect class="bar" x="235" y="535" width="161" height="12" fill="#2ea87e"/>
+  <text class="small" x="493" y="546">8,200</text>
+
+  <text class="body" x="70" y="590">Utilities &amp; Bills</text>
+  <rect class="track" x="235" y="575" width="245" height="12"/>
+  <rect class="bar" x="235" y="575" width="139" height="12" fill="#d58b23"/>
+  <text class="small" x="493" y="586">7,050</text>
+
+  <text class="body" x="70" y="630">Investments &amp; SIP</text>
+  <rect class="track" x="235" y="615" width="245" height="12"/>
+  <rect class="bar" x="235" y="615" width="123" height="12" fill="#8155c7"/>
+  <text class="small" x="493" y="626">6,280</text>
+
+  <text class="body" x="70" y="670">Travel &amp; Fuel</text>
+  <rect class="track" x="235" y="655" width="245" height="12"/>
+  <rect class="bar" x="235" y="655" width="104" height="12" fill="#3185c5"/>
+  <text class="small" x="493" y="666">5,300</text>
+
+  <text class="body" x="70" y="710">Shopping</text>
+  <rect class="track" x="235" y="695" width="245" height="12"/>
+  <rect class="bar" x="235" y="695" width="67" height="12" fill="#c45391"/>
+  <text class="small" x="493" y="706">3,400</text>
+  <text class="note" x="70" y="756">Illustrative values only; not a real account or live application screenshot.</text>
+
+  <rect class="panel" x="605" y="402" width="550" height="385" rx="16"/>
+  <text class="h2" x="632" y="440">Report insights</text>
+  <rect class="pill" x="632" y="458" width="130" height="25"/>
+  <text class="pilltext" x="649" y="475">LOCAL-FIRST</text>
+  <text class="body" x="632" y="524">86 reviewed debit transaction(s) in this date range.</text>
+  <text class="body" x="632" y="559">78 merchants matched with local rules or saved reviews.</text>
+  <text class="body" x="632" y="594">14 transaction(s) still need review.</text>
+  <text class="body" x="632" y="629">Totals and charts are calculated on this device.</text>
+  <text class="body" x="632" y="664">Gemini is optional.</text>
+  <rect class="button" x="632" y="705" width="245" height="42"/>
+  <text class="buttontext" x="654" y="731">Download filtered transactions (CSV)</text>
 </svg>

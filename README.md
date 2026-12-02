@@ -12,7 +12,7 @@ accounting decisions.
 ## Sample output
 
 <p align="center">
-  <img src="docs/assets/dashboard-sample.svg" alt="Illustrative expense dashboard with a category chart and merchant details" width="100%">
+  <img src="docs/assets/dashboard-sample.svg" alt="Illustrative dashboard with date filters, spending metrics, category summary, and report insights" width="100%">
 </p>
 
 <p align="center">
